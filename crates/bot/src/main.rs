@@ -374,8 +374,9 @@ async fn dispatch(app: &Arc<App>, kind: &str, d: Value) {
             if !from_bot {
                 let app = app.clone();
                 tokio::spawn(async move {
-                    if antiscam::check(&app, &guild_id, &d, false).await
+                    if antiscam::check(&app, &guild_id, &d).await
                         || linkguard::filter_links(&app, &guild_id, &d).await
+                        || antiscam::check_slow(&app, &guild_id, &d, false).await
                     {
                         return;
                     }
@@ -408,8 +409,9 @@ async fn dispatch(app: &Arc<App>, kind: &str, d: Value) {
             let app = app.clone();
             tokio::spawn(async move {
                 // Otherwise a link could be added by editing a harmless message.
-                if antiscam::check(&app, &guild_id, &d, true).await
+                if antiscam::check(&app, &guild_id, &d).await
                     || linkguard::filter_links(&app, &guild_id, &d).await
+                    || antiscam::check_slow(&app, &guild_id, &d, true).await
                 {
                     return;
                 }
