@@ -3,8 +3,11 @@
 //!
 //! 1. Discord invite links, even disguised (`di\nsco\nrd。gg/x`): message
 //!    deleted, author kicked (1 h timeout if the kick fails).
-//! 2. The recurring "join an insider, text me" pitch, compared loosely with
-//!    the known text: deleted, author banned.
+//! 2. Known scam texts: the "join an insider, text me" pitch (compared
+//!    loosely with the known text), and the families seen since (insider
+//!    calls "50x per trade, dm", "learn how to rug, reach out", fake remote
+//!    moderator jobs paid by the hour, buying aged Phantom wallets):
+//!    deleted, author banned.
 //! 3. Pictures of "I make you rich, DM me" recruiting ads, read by Gemini:
 //!    deleted, author banned; the staff gets the picture with an Unban button.
 //!
@@ -171,6 +174,40 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| Reference {
     exact: EXACT_SCAMS.iter().map(|p| normalize(p)).collect(),
 });
 
+/// "DM me", "reach out", "send me a friend request", "contacte-moi"...
+const CONTACT: &str = r"\b(?:dm|pm|mp|text|message|inbox|contact|hit|add)\s+me\b|\bdm\s*$|\bdm\s+(?:for|if|now|rn)\b|\breach\s+out\b|\bfriend\s+request\b|\bdemande\s+d\W?ami\b|\bcontacte[rz]?\s+moi\b|\bme\s+contacter\b|\b(?:ecris|envoie)\s+moi\b";
+
+/// Scam families: a message is one when every pattern of a family matches
+/// (on the normalized text). Each pattern alone is a normal sentence; all of
+/// them together are the pitch.
+const FAMILIES: [&[&str]; 3] = [
+    // Insider / calls / "learn how to rug" recruiting.
+    &[
+        CONTACT,
+        r"\binsiders?\s+(?:info|infos|calls?|group|groups|community|channel|access)\b|\b(?:join|joining)\s+(?:(?:a|an|my|our|the)\s+)?(?:(?:good|private|vip|best)\s+)?insiders?\b|\b(?:private|vip|premium|paid)\s+(?:calls?|signals?|group)\b|\blearn\s+(?:how\s+)?to\s+rug\b|\bnot\s+asking\s+for\s+(?:sol|money|anything)\b",
+        r"\b(?:new|beginners?|newbies?)\b.{0,30}\b(?:meme\s*coins?|crypto|trading|trade)\b|\b(?:meme\s*coins?|crypto)\s+(?:beginners?|newbies?)\b|\bmake\s+(?:a\s+)?(?:profits?|money|gains)\b|\b\d{2,4}\s*x\b|\bper\s+trade\b|\bif\s+you\s+want\b|\bwant\s+to\s+(?:learn|make|earn)\b",
+    ],
+    // Fake remote job ("moderator of the discord game server, $15-20 per hour").
+    &[
+        CONTACT,
+        r"\b(?:remote\s+(?:work|job)|work\s+from\s+home|travail\s+a\s+distance|teletravail|job\s+offer|offre\s+d\W?emploi)\b",
+        r"\b(?:per|an|a)\s+(?:hour|day|week)\b|\bhourly\b|\bde\s+l\W?heure\b|\bpar\s+(?:heure|jour|semaine)\b|\b(?:payments?|paid)\s+(?:every|each|daily)\b|\bpaiements?\s+tous\b",
+    ],
+    // Buying aged wallets ("Phantom wallet with a history, 3-4 SOL").
+    &[
+        r"\b(?:purchas\w*|buy\w*|acheter|achete|rachete)\s+(?:\w+\s+){0,4}?(?:wallets?|accounts?|portefeuilles?|comptes?)\b",
+        r"\b(?:base\s+price|offering|valuation|negotiat\w*|je\s+(?:paie|propose))\b|\b\d+(?:\s+\d+)?\s+sol\s+for\b",
+        r"\b(?:transaction\s+(?:history|activity)|history\s+of\s+(?:transactions?|activity)|consistent\s+history|active\s+for|at\s+least\s+(?:\d+|one|two|three|six)\s+(?:months?|years?|weeks?)|longevity|aged\s+wallets?|old\s+wallets?|historique)\b",
+    ],
+];
+
+static FAMILY_PATTERNS: LazyLock<Vec<Vec<Regex>>> = LazyLock::new(|| {
+    FAMILIES
+        .iter()
+        .map(|family| family.iter().map(|p| Regex::new(p).unwrap()).collect())
+        .collect()
+});
+
 /// A loose comparison with the known pitch: scammers reword it a little,
 /// while single keywords would catch real conversations.
 pub fn is_insider_pitch(content: &str) -> bool {
@@ -183,6 +220,12 @@ pub fn is_insider_pitch(content: &str) -> bool {
         .exact
         .iter()
         .any(|phrase| text.contains(phrase.as_str()))
+    {
+        return true;
+    }
+    if FAMILY_PATTERNS
+        .iter()
+        .any(|family| family.iter().all(|pattern| pattern.is_match(&text)))
     {
         return true;
     }
@@ -494,8 +537,9 @@ async fn scam_picture(app: &App, message: &Value) -> Option<(Vec<u8>, String, [u
 
 // ---------------------------------------------------------------- entry points
 
-/// Runs every enabled check. `true` when the message was removed.
-pub async fn check(app: &App, guild: &str, message: &Value, is_edit: bool) -> bool {
+/// The instant checks (text only, no network call before the deletion).
+/// `true` when the message was removed. Runs before the link lock.
+pub async fn check(app: &App, guild: &str, message: &Value) -> bool {
     let config = app.config(guild);
     let rules = &config.anti_scam;
     let new_member_ca = rules.blocks_new_member_ca(&app.packs);
@@ -544,6 +588,24 @@ pub async fn check(app: &App, guild: &str, message: &Value, is_edit: bool) -> bo
             report(app, guild, message, "Scam message removed", sanction, None).await;
         }
         return true;
+    }
+
+    false
+}
+
+/// The slow checks (an address asked to Solana and DexScreener, pictures
+/// read by Gemini). They run after the link lock, so a forbidden link is
+/// removed at once instead of waiting for them. `true` when removed.
+pub async fn check_slow(app: &App, guild: &str, message: &Value, is_edit: bool) -> bool {
+    let config = app.config(guild);
+    let rules = &config.anti_scam;
+    let new_member_ca = rules.blocks_new_member_ca(&app.packs);
+    if !(rules.images || new_member_ca) {
+        return false;
+    }
+    let user = str_of(&message["author"], "id");
+    if app.is_staff(guild, user, &crate::app::roles_of(&message["member"])) {
+        return false;
     }
 
     if new_member_ca && crate::memecoin::check(app, guild, message).await {
@@ -646,6 +708,37 @@ mod tests {
         assert!(!is_insider_pitch(
             "the dev is an insider, I aped in early and now I'm down 50%"
         ));
+    }
+
+    #[test]
+    fn scam_families() {
+        for scam in [
+            "Anyone new to meme coins and want to make profit also learn how to trade dm me for insider info rn",
+            "If you want to join a good insiders calls that you make 50x-100x per trade dm",
+            "> Hello!\n> Remote work!$\n> moderator of the discord game server, $15–$20 per hour, payments every \
+             day!If you are interested, Please contact me.Send me a friend request",
+            "> Salut!\n> Travail à distance!$\n> modérateur du serveur de jeu discord, 15– 20$ hour de l'heure, \
+             paiements tous les jours!Si vous êtes intéressé, veuillez me contacter.Envoyez-moi une demande d'ami",
+            "> I am interested in purchasing an established Phantom wallet with a consistent history of \
+             transaction activity. I am offering a base price of 3–4 SOL for a wallet that has been active for at \
+             least three months, regardless of its current balance. For accounts with a more extensive history, I \
+             am open to negotiating a higher valuation. I am looking for serious inquiries only from individuals \
+             able to verify the account's longevity and usage.",
+            "> Yooo any meme coins beginners or you want to learn how to rug need some help reach out to me!! \
+             I’m not asking for sol or anything I promise\n> I’ll help with sol to if you’re very serious",
+        ] {
+            assert!(is_insider_pitch(scam), "{scam}");
+        }
+        for fine in [
+            "I'm new to meme coins, anyone can dm me some tips on how to trade?",
+            "if you want the calls channel, check the pinned message, gg on the 50x",
+            "I want to buy a new wallet like a ledger, my old one got drained, any advice?",
+            "remote work is great, I get paid per hour and can trade memecoins on the side",
+            "just bought 10 SOL for my phantom wallet, history looks clean",
+            "the moderators are doing remote work for free lol, dm a mod if you need help",
+        ] {
+            assert!(!is_insider_pitch(fine), "{fine}");
+        }
     }
 
     #[test]

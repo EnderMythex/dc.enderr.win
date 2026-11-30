@@ -767,6 +767,7 @@ pub fn blocked_link(content: &str, allowed: &[String]) -> Option<String> {
         .split(|c: char| {
             c.is_whitespace() || matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | '|' | '"')
         })
+        .map(|word| word.trim_end_matches(['.', ',', '!', '?', ';', ':', '*', '_', '~', '`']))
         .filter(|word| {
             let lower = word.to_lowercase();
             lower.contains("http://")
@@ -774,6 +775,7 @@ pub fn blocked_link(content: &str, allowed: &[String]) -> Option<String> {
                 || lower.starts_with("www.")
                 || lower.contains("discord.gg/")
                 || lower.contains("discord.com/invite/")
+                || is_bare_link(&lower)
         })
         .find_map(|word| {
             // Markdown links glue text to the URL: start at the scheme.
@@ -784,6 +786,30 @@ pub fn blocked_link(content: &str, allowed: &[String]) -> Option<String> {
                 .any(|ok| domain == *ok || domain.ends_with(&format!(".{ok}")));
             (!is_allowed).then_some(domain)
         })
+}
+
+/// Top-level domains of the links posted without `https://` (`axiom.trade/@x`,
+/// `t.me/x`, `pump.fun`). A known list, so that `main.rs`, `v1.2.3` or
+/// `lol.ok` are not links.
+const BARE_TLDS: [&str; 52] = [
+    "com", "net", "org", "io", "gg", "me", "fun", "trade", "xyz", "co", "app", "dev", "ly", "cc",
+    "win", "live", "site", "online", "link", "info", "finance", "exchange", "ai", "tv", "sh", "fi",
+    "cash", "money", "pro", "club", "top", "vip", "bet", "pw", "ru", "fr", "uk", "de", "us", "be",
+    "ch", "ca", "tk", "ml", "ga", "cf", "gq", "biz", "click", "store", "shop", "su",
+];
+
+/// `axiom.trade/@ender0x`, `t.me/scam`, `pump.fun`: a link without scheme.
+fn is_bare_link(word: &str) -> bool {
+    let host = word.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.split(':').next().unwrap_or("");
+    let labels: Vec<&str> = host.split('.').collect();
+    labels.len() >= 2
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        && labels.last().is_some_and(|tld| BARE_TLDS.contains(tld))
 }
 
 /// May members give themselves this role (role panel)? Never a role with
@@ -822,6 +848,22 @@ mod tests {
         );
         // Mentioning a file name or a version is not a link.
         assert_eq!(blocked_link("update to v1.2.3 in main.rs", &none), None);
+        assert_eq!(blocked_link("lol.ok, 1.5x, e.g. node.js", &none), None);
+        // Links without https://
+        assert_eq!(
+            blocked_link("trade on axiom.trade/@someone now", &none).as_deref(),
+            Some("axiom.trade")
+        );
+        assert_eq!(
+            blocked_link("join t.me/freecalls!", &none).as_deref(),
+            Some("t.me")
+        );
+        assert_eq!(
+            blocked_link("check pump.fun.", &none).as_deref(),
+            Some("pump.fun")
+        );
+        let x = vec!["x.com".to_owned()];
+        assert_eq!(blocked_link("look x.com/user/status/1", &x), None);
     }
 
     #[test]

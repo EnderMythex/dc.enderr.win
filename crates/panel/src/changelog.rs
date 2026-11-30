@@ -11,6 +11,16 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-11-30-scam-families-links",
+        date: "2026-11-30",
+        title: "Anti-scam: new scam messages, faster link lock",
+        items: &[
+            "New scam messages caught (deleted, author banned): insider calls (\"50x-100x per trade, dm\", \"dm me for insider info\"), \"learn how to rug, reach out to me\", fake remote moderator jobs paid by the hour (English and French), buying aged Phantom wallets.",
+            "Link lock: forbidden links are removed at once, no longer after the AI picture check or the token address check.",
+            "Link lock: links written without https:// (axiom.trade/@x, t.me/x, pump.fun) and links in forwarded messages are caught too.",
+        ],
+    },
+    Entry {
         id: "2026-11-19-ca-chains",
         date: "2026-11-19",
         title: "Token addresses on every chain",
