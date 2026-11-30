@@ -69,7 +69,11 @@ pub async fn filter_links(app: &App, guild: &str, message: &Value) -> bool {
     }
     // A forwarded message carries its text in a snapshot.
     let mut content = str_of(message, "content").to_owned();
-    for snapshot in message["message_snapshots"].as_array().into_iter().flatten() {
+    for snapshot in message["message_snapshots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
         let forwarded = str_of(&snapshot["message"], "content");
         if !forwarded.is_empty() {
             content.push('\n');
