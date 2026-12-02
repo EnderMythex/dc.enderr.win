@@ -73,6 +73,7 @@ with their Discord account — and the bot itself. 100 % Rust monorepo.
 | Announcements | `/announce` (form with title and text, picture, @everyone / @here / role) · `/maintenance start\|end` | — |
 | Giveaways | `/giveaway start\|end\|reroll\|cancel\|list`: Enter button with live count, optional required role, automatic draw, rerolls without previous winners | — |
 | Anti-scam | — | Anti-scam: Discord invites (even disguised), the "insider" pitch, scam pictures checked by AI (Gemini; PnL cards are never scams), token contract addresses (CA on Solana, EVM chains, Tron, TON, Sui; not wallets: checked with Solana and DexScreener) from members who joined less than N days ago: deleted, short timeout, DM (on by default with the `scanline` pack; `SOLANA_RPC_URL` optional), staff channel with Unban |
+| AutoMod | — | AutoMod (every bot): Discord's own AutoMod rules created and kept up to date by the bot — suspected spam, mass mentions (limit, mention raids, timeout), blocked words (Discord syntax `word`, `word*`, `*word*`, regular expressions, always-allowed words, Discord's profanity / sexual / slurs lists); flood detection in the bot (N messages in S seconds, or the same text repeated: deleted, timeout); anti-raid (N joins in S seconds: invites and DMs paused with Discord's incident actions, raiders optionally kicked); alert channel, exempt roles and channels. Needs **Manage Server** |
 | Link reviews | — | Link lock: watched channels, x.com blocked per channel, timeout, the member can send the link to the staff who accepts or refuses it |
 | Role panel | — | Role panel: up to 10 buttons to take or drop a role |
 | AI assistant | mention the bot | AI assistant: knowledge, channels, length, cooldown (needs `GEMINI_API_KEY_<SLUG>`) |
@@ -104,7 +105,7 @@ On <https://discord.com/developers/applications>, for the bot's application:
    messages, XP, link lock and message logs are unavailable (it says so in its logs).
 2. Invite it with the link on the panel's Overview tab, then give its role the
    permissions it needs: Manage Channels, Manage Roles, Kick, Ban, Moderate
-   Members, Manage Messages. Put its role **above** the roles it must give.
+   Members, Manage Messages, and Manage Server for the AutoMod section. Put its role **above** the roles it must give.
 
 Starting the bot registers its slash commands globally, replacing any commands
 previously registered for that application (the Activity's "Launch" entry

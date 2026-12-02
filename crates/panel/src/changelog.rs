@@ -11,6 +11,18 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-02-automod",
+        date: "2026-12-02",
+        title: "AutoMod: anti-spam, mentions, blocked words, anti-raid",
+        items: &[
+            "New AutoMod section on every bot, under Protection. The spam, mention and word rules are Discord's own AutoMod: the bot creates them and keeps them in line with the dashboard, and Discord blocks the message before anyone sees it. The bot needs the Manage Server permission.",
+            "Anti-spam: Discord's suspected spam detection, and floods (too many messages in a few seconds, or the same text again and again): messages deleted, member timed out.",
+            "Anti-mention spam: a limit of mentions per message, mention raid detection, timeout.",
+            "Blocked words: your words and phrases (exact, starting with, ending with, anywhere), regular expressions, always-allowed words, and Discord's lists (profanity, sexual content, slurs).",
+            "Anti-raid: when many members join at once, invites (and DMs between members) are paused and the staff is alerted; the raiders can be kicked.",
+        ],
+    },
+    Entry {
         id: "2026-11-30-scam-families-links",
         date: "2026-11-30",
         title: "Anti-scam: new scam messages, faster link lock",

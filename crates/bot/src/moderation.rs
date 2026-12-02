@@ -807,7 +807,9 @@ fn is_bare_link(word: &str) -> bool {
         && labels.iter().all(|label| {
             !label.is_empty()
                 && !label.starts_with('-')
-                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
         && labels.last().is_some_and(|tld| BARE_TLDS.contains(tld))
 }
