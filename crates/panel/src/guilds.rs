@@ -40,6 +40,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("logs", "Logs"),
     ("links", "Link lock"),
     ("security", "Anti-scam"),
+    ("automod", "AutoMod"),
     ("roles", "Role panel"),
     ("assistant", "AI assistant"),
     ("twitch", "Twitch"),
@@ -201,6 +202,29 @@ pub struct GuildForm {
     new_member_ca: Option<String>,
     ca_days: String,
     ca_timeout: String,
+    block_message: String,
+    spam: Option<String>,
+    flood: Option<String>,
+    flood_messages: String,
+    flood_secs: String,
+    flood_duplicates: String,
+    flood_timeout: String,
+    mentions: Option<String>,
+    mention_limit: String,
+    mention_raid: Option<String>,
+    mention_timeout: String,
+    words: Option<String>,
+    keywords: String,
+    regex: String,
+    allowed_words: String,
+    presets: Vec<String>,
+    word_timeout: String,
+    raid: Option<String>,
+    raid_joins: String,
+    raid_secs: String,
+    raid_pause: String,
+    raid_dms: Option<String>,
+    raid_kick: Option<String>,
     button_role: Vec<String>,
     button_label: Vec<String>,
     button_emoji: Vec<String>,
@@ -388,6 +412,44 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
             config.anti_scam.new_member_ca = Some(form.new_member_ca.is_some());
             config.anti_scam.ca_min_days = number(&form.ca_days, 7);
             config.anti_scam.ca_timeout_secs = number(&form.ca_timeout, 60);
+        }
+        "automod" => {
+            let defaults = dc_core::guild::AutoMod::default();
+            let list = |text: &str| -> Vec<String> {
+                text.split(['\n', ','])
+                    .map(str::trim)
+                    .filter(|word| !word.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            };
+            let automod = &mut config.automod;
+            automod.alert_channel = optional(form.channel);
+            automod.exempt_roles = form.roles;
+            automod.exempt_channels = form.channels;
+            automod.block_message = form.block_message;
+            automod.spam = form.spam.is_some();
+            automod.flood = form.flood.is_some();
+            automod.flood_messages = number(&form.flood_messages, defaults.flood_messages);
+            automod.flood_secs = number(&form.flood_secs, defaults.flood_secs);
+            automod.flood_duplicates = number(&form.flood_duplicates, defaults.flood_duplicates);
+            automod.flood_timeout_secs = number(&form.flood_timeout, defaults.flood_timeout_secs);
+            automod.mentions = form.mentions.is_some();
+            automod.mention_limit = number(&form.mention_limit, defaults.mention_limit);
+            automod.mention_raid = form.mention_raid.is_some();
+            automod.mention_timeout_secs =
+                number(&form.mention_timeout, defaults.mention_timeout_secs);
+            automod.words = form.words.is_some();
+            automod.keywords = list(&form.keywords);
+            automod.regex = lines(&form.regex);
+            automod.allowed_words = list(&form.allowed_words);
+            automod.presets = form.presets;
+            automod.word_timeout_secs = number(&form.word_timeout, 0);
+            automod.raid = form.raid.is_some();
+            automod.raid_joins = number(&form.raid_joins, defaults.raid_joins);
+            automod.raid_secs = number(&form.raid_secs, defaults.raid_secs);
+            automod.raid_pause_minutes = number(&form.raid_pause, defaults.raid_pause_minutes);
+            automod.raid_pause_dms = form.raid_dms.is_some();
+            automod.raid_kick = form.raid_kick.is_some();
         }
         "roles" => {
             config.role_panel.enabled = enabled;
@@ -653,6 +715,7 @@ fn section_name(key: &str) -> String {
     let name = match key {
         "lock_url" => "Link lock",
         "anti_scam" => "Anti-scam",
+        "automod" => "AutoMod",
         "role_panel" => "Role panel",
         "xp" => "Levels",
         "rules" => "Rules and verification",

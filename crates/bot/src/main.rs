@@ -9,6 +9,7 @@ mod antiscam;
 mod api;
 mod app;
 mod assistant;
+mod automod;
 mod db;
 mod gemini;
 mod ghfeed;
@@ -311,6 +312,7 @@ async fn dispatch(app: &Arc<App>, kind: &str, d: Value) {
             }
             let app = app.clone();
             tokio::spawn(async move {
+                automod::on_member_add(&app, &guild_id, &d).await;
                 welcome::on_member_add(&app, &guild_id, &d).await;
                 logs::member_joined(&app, &guild_id, &d["user"]).await;
             });
@@ -375,6 +377,7 @@ async fn dispatch(app: &Arc<App>, kind: &str, d: Value) {
                 let app = app.clone();
                 tokio::spawn(async move {
                     if antiscam::check(&app, &guild_id, &d).await
+                        || automod::check_flood(&app, &guild_id, &d).await
                         || linkguard::filter_links(&app, &guild_id, &d).await
                         || antiscam::check_slow(&app, &guild_id, &d, false).await
                     {

@@ -120,6 +120,7 @@ pub async fn sync(app: &App, guild_id: &str) {
     sync_one(app, guild_id, "roles", role_panel).await;
 
     crate::todo::sync(app, guild_id).await;
+    crate::automod::sync(app, guild_id).await;
 
     // The status and Minecraft panels (checked over the network).
     crate::uptime::refresh(app, guild_id, false).await;

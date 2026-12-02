@@ -61,6 +61,7 @@ pub struct GuildConfig {
     pub status: StatusPanel,
     pub minecraft: Minecraft,
     pub todo: Todo,
+    pub automod: AutoMod,
 }
 
 /// How a panel looks on Discord: the color of its side bar and an optional
@@ -402,6 +403,172 @@ impl AntiScam {
         self.new_member_ca
             .unwrap_or_else(|| packs.iter().any(|pack| pack == crate::commands::SCANLINE))
     }
+}
+
+/// Discord's AutoMod word lists ready to use.
+pub const WORD_PRESETS: &[(&str, u8)] = &[("profanity", 1), ("sexual", 2), ("slurs", 3)];
+/// Discord limits of a keyword rule.
+pub const MAX_KEYWORDS: usize = 1000;
+pub const MAX_KEYWORD_LEN: usize = 60;
+pub const MAX_REGEX: usize = 10;
+pub const MAX_REGEX_LEN: usize = 260;
+pub const MAX_ALLOWED_WORDS: usize = 100;
+/// Exempt roles and channels of an AutoMod rule.
+pub const MAX_AUTOMOD_ROLES: usize = 20;
+pub const MAX_AUTOMOD_CHANNELS: usize = 50;
+/// Longest timeout Discord allows (28 days).
+pub const MAX_TIMEOUT_SECS: u32 = 28 * 86_400;
+
+/// Anti-spam, anti-mention spam, blocked words and anti-raid. The spam,
+/// mention and word rules are Discord's own AutoMod rules, created and kept
+/// up to date by the bot (it needs Manage Server): Discord blocks the
+/// message before anyone sees it. Flood and raid detection run in the bot.
+/// Bot admins, and members who can manage the server, are never affected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoMod {
+    /// Where Discord and the bot report what they blocked. Keep it private.
+    pub alert_channel: Option<String>,
+    /// Roles and channels the AutoMod rules leave alone.
+    pub exempt_roles: Vec<String>,
+    pub exempt_channels: Vec<String>,
+    /// Shown by Discord to the member whose message was blocked.
+    pub block_message: String,
+
+    /// Discord's "suspected spam content" detection.
+    pub spam: bool,
+    /// Flood: `flood_messages` messages in `flood_secs` seconds, or the same
+    /// text `flood_duplicates` times in a minute (0: not checked). The
+    /// messages are deleted and the member timed out.
+    pub flood: bool,
+    pub flood_messages: u32,
+    pub flood_secs: u32,
+    pub flood_duplicates: u32,
+    pub flood_timeout_secs: u32,
+
+    /// More than `mention_limit` mentions (users and roles) in a message.
+    pub mentions: bool,
+    pub mention_limit: u32,
+    /// Discord also watches for mention raids across messages.
+    pub mention_raid: bool,
+    pub mention_timeout_secs: u32,
+
+    /// Blocked words: Discord's syntax (`word` exact, `word*` starts with,
+    /// `*word` ends with, `*word*` anywhere), regular expressions, words
+    /// always allowed, and Discord's ready-made lists ([`WORD_PRESETS`]).
+    pub words: bool,
+    pub keywords: Vec<String>,
+    pub regex: Vec<String>,
+    pub allowed_words: Vec<String>,
+    pub presets: Vec<String>,
+    pub word_timeout_secs: u32,
+
+    /// Raid: `raid_joins` members joining within `raid_secs` seconds. The
+    /// bot pauses invites (and DMs between members) for `raid_pause_minutes`
+    /// and can kick the members who joined during the raid.
+    pub raid: bool,
+    pub raid_joins: u32,
+    pub raid_secs: u32,
+    pub raid_pause_minutes: u32,
+    pub raid_pause_dms: bool,
+    pub raid_kick: bool,
+}
+
+impl Default for AutoMod {
+    fn default() -> Self {
+        Self {
+            alert_channel: None,
+            exempt_roles: Vec::new(),
+            exempt_channels: Vec::new(),
+            block_message: String::new(),
+            spam: false,
+            flood: false,
+            flood_messages: 6,
+            flood_secs: 5,
+            flood_duplicates: 3,
+            flood_timeout_secs: 300,
+            mentions: false,
+            mention_limit: 5,
+            mention_raid: true,
+            mention_timeout_secs: 600,
+            words: false,
+            keywords: Vec::new(),
+            regex: Vec::new(),
+            allowed_words: Vec::new(),
+            presets: Vec::new(),
+            word_timeout_secs: 0,
+            raid: false,
+            raid_joins: 10,
+            raid_secs: 10,
+            raid_pause_minutes: 60,
+            raid_pause_dms: true,
+            raid_kick: false,
+        }
+    }
+}
+
+impl AutoMod {
+    /// Is any protection of the section on?
+    pub fn any(&self) -> bool {
+        self.spam || self.flood || self.mentions || self.words || self.raid
+    }
+
+    /// Discord's numbers of the chosen word lists.
+    pub fn preset_ids(&self) -> Vec<u8> {
+        WORD_PRESETS
+            .iter()
+            .filter(|(name, _)| self.presets.iter().any(|p| p == name))
+            .map(|(_, id)| *id)
+            .collect()
+    }
+
+    fn sanitize(&mut self) {
+        clean_id(&mut self.alert_channel);
+        clean_ids(&mut self.exempt_roles);
+        self.exempt_roles.truncate(MAX_AUTOMOD_ROLES);
+        clean_ids(&mut self.exempt_channels);
+        self.block_message = self
+            .block_message
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(150)
+            .collect();
+        self.flood_messages = self.flood_messages.clamp(3, 30);
+        self.flood_secs = self.flood_secs.clamp(2, 60);
+        self.flood_duplicates = if self.flood_duplicates == 0 {
+            0
+        } else {
+            self.flood_duplicates.clamp(2, 20)
+        };
+        self.flood_timeout_secs = self.flood_timeout_secs.min(MAX_TIMEOUT_SECS);
+        self.mention_limit = self.mention_limit.clamp(1, 50);
+        self.mention_timeout_secs = self.mention_timeout_secs.min(MAX_TIMEOUT_SECS);
+        self.word_timeout_secs = self.word_timeout_secs.min(MAX_TIMEOUT_SECS);
+        clean_words(&mut self.keywords, MAX_KEYWORDS, MAX_KEYWORD_LEN);
+        clean_words(&mut self.regex, MAX_REGEX, MAX_REGEX_LEN);
+        clean_words(&mut self.allowed_words, MAX_ALLOWED_WORDS, MAX_KEYWORD_LEN);
+        self.presets
+            .retain(|p| WORD_PRESETS.iter().any(|(name, _)| name == p));
+        self.presets.sort();
+        self.presets.dedup();
+        self.raid_joins = self.raid_joins.clamp(3, 100);
+        self.raid_secs = self.raid_secs.clamp(5, 300);
+        // Discord pauses invites for 24 hours at most.
+        self.raid_pause_minutes = self.raid_pause_minutes.clamp(5, 24 * 60);
+    }
+}
+
+fn clean_words(words: &mut Vec<String>, max: usize, max_len: usize) {
+    let mut kept: Vec<String> = Vec::new();
+    for word in words.iter().map(|w| w.trim()) {
+        if !word.is_empty() && word.chars().count() <= max_len && !kept.iter().any(|k| k == word) {
+            kept.push(word.to_owned());
+        }
+    }
+    kept.truncate(max);
+    *words = kept;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -938,6 +1105,7 @@ impl GuildConfig {
         clean_id(&mut reminders.channel_en);
         reminders.interval_hours = reminders.interval_hours.clamp(6, 24 * 14);
 
+        self.automod.sanitize();
         self.anti_scam.ca_min_days = self.anti_scam.ca_min_days.clamp(1, 90);
         self.anti_scam.ca_timeout_secs = self.anti_scam.ca_timeout_secs.min(86_400);
         self.rules.look.sanitize();

@@ -1682,6 +1682,62 @@ fn guild_fields(
                 (channel_select("channel", "Panel channel", "Optional: without it, only /smp shows the server.", text_channels(), &minecraft.channel))
             }
         }
+        "automod" => {
+            let automod = &config.automod;
+            let presets: Vec<(&str, String)> = vec![
+                ("profanity", "Profanity (insults, swearing)".to_owned()),
+                ("sexual", "Sexual content".to_owned()),
+                ("slurs", "Slurs and hate speech".to_owned()),
+            ];
+            html! {
+                h2 { "AutoMod" }
+                p.muted { "Anti-spam, mention spam and blocked words use Discord's own AutoMod: the bot creates the rules (Server Settings › AutoMod) and keeps them in line with this page, and Discord blocks the message before anyone sees it. Flood and raid detection run in the bot. The bot needs the Manage Server permission. Bot admins and members who can manage the server are never affected." }
+
+                h3 { "Anti-spam" }
+                (switch("spam", "Block suspected spam (Discord)", "Discord's own spam detection: messages it flags as spam are blocked.", automod.spam))
+                (switch("flood", "Stop floods", "A member who sends too many messages in a row, or the same text again and again: the messages are deleted and the member is timed out.", automod.flood))
+                div.field-row {
+                    (number_input("flood_messages", "Messages", "", automod.flood_messages, 3, 30))
+                    (number_input("flood_secs", "Within (seconds)", "", automod.flood_secs, 2, 60))
+                    (number_input("flood_duplicates", "Same text, times in a minute", "0: not checked.", automod.flood_duplicates, 0, 20))
+                    (number_input("flood_timeout", "Timeout (seconds)", "0: none. 300 = 5 minutes.", automod.flood_timeout_secs, 0, dc_core::guild::MAX_TIMEOUT_SECS))
+                }
+
+                h3 { "Anti-mention spam" }
+                (switch("mentions", "Block mass mentions (Discord)", "Messages mentioning more members and roles than the limit are blocked and their author timed out.", automod.mentions))
+                div.field-row {
+                    (number_input("mention_limit", "Mentions allowed per message", "1 to 50.", automod.mention_limit, 1, 50))
+                    (number_input("mention_timeout", "Timeout (seconds)", "0: none. 600 = 10 minutes.", automod.mention_timeout_secs, 0, dc_core::guild::MAX_TIMEOUT_SECS))
+                }
+                (switch("mention_raid", "Detect mention raids", "Discord also stops a wave of mentions spread over many messages and members.", automod.mention_raid))
+
+                h3 { "Blocked words" }
+                (switch("words", "Block words (Discord)", "Messages with one of these words are blocked before anyone sees them.", automod.words))
+                (textarea("keywords", "Words and phrases", "One per line (or separated by commas), 1000 max. word: the exact word. word*: words starting with it. *word: ending with it. *word*: anywhere, even inside another word.", &automod.keywords.join("\n"), 5, 70_000))
+                (textarea("regex", "Regular expressions", "Optional, one per line, 10 max (Rust syntax), e.g. (?i)fr[e3]{2}\\s*n[i1]tro", &automod.regex.join("\n"), 3, 2700))
+                (checks("presets", "Discord's ready-made lists", "Maintained by Discord, in many languages.", &presets, &automod.presets))
+                (textarea("allowed_words", "Always allowed", "Words never blocked, even if they match above. One per line, 100 max.", &automod.allowed_words.join("\n"), 2, 6200))
+                (number_input("word_timeout", "Timeout (seconds)", "0: none. Applies to your words, not to Discord's lists.", automod.word_timeout_secs, 0, dc_core::guild::MAX_TIMEOUT_SECS))
+
+                h3 { "Anti-raid" }
+                (switch("raid", "Detect raids", "Many members joining at once: the bot pauses the server's invites and posts an alert.", automod.raid))
+                div.field-row {
+                    (number_input("raid_joins", "Members joining", "", automod.raid_joins, 3, 100))
+                    (number_input("raid_secs", "Within (seconds)", "", automod.raid_secs, 5, 300))
+                    (number_input("raid_pause", "Pause invites for (minutes)", "24 hours max.", automod.raid_pause_minutes, 5, 1440))
+                }
+                (switch("raid_dms", "Also pause DMs between members", "Raiders often DM members a scam link.", automod.raid_pause_dms))
+                (switch("raid_kick", "Kick the raiders", "The members who joined during the raid, and those who still join until the end of the pause.", automod.raid_kick))
+
+                h3 { "For every rule" }
+                (channel_select("channel", "Alert channel", "Discord posts here what it blocked, the bot reports floods and raids. Keep it private to the staff.", text_channels(), &automod.alert_channel))
+                (field("block_message", "Message shown to the member", "Optional, 150 characters. Shown by Discord when it blocks a message.", html! {
+                    input #block_message type="text" name="block_message" value=(automod.block_message) maxlength="150";
+                }))
+                (role_checks("roles", "Exempt roles", "20 max. Bot admin roles are always exempt.", &risks, &automod.exempt_roles, "staff"))
+                (checks("channels", "Exempt channels", "", &channel_items, &automod.exempt_channels))
+            }
+        }
         _ => {
             let links = &config.lock_url;
             let scopes = [
@@ -2240,6 +2296,7 @@ fn section_on(config: &GuildConfig, id: &str) -> Option<bool> {
         "levels" => config.xp.enabled,
         "logs" => config.logs.enabled,
         "links" => config.lock_url.enabled,
+        "automod" => config.automod.any(),
         "security" => {
             let a = &config.anti_scam;
             a.invites || a.insider || a.images || a.new_member_ca == Some(true)
@@ -2264,7 +2321,7 @@ const NAV_GROUPS: &[(&str, &[&str])] = &[
         "Members",
         &["welcome", "rules", "verification", "roles", "levels"],
     ),
-    ("Protection", &["links", "security", "reminders"]),
+    ("Protection", &["links", "security", "automod", "reminders"]),
     ("Community", &["tickets", "todo", "assistant"]),
     (
         "Integrations",
@@ -2287,6 +2344,9 @@ fn section_icon(id: &str) -> &'static str {
             r#"<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>"#
         }
         "security" => r#"<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4.5M12 17.5h.01"/>"#,
+        "automod" => {
+            r#"<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>"#
+        }
         "reminders" => r#"<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>"#,
         "tickets" => r#"<path d="M4 5h16v11H9l-5 4z"/>"#,
         "assistant" => {
