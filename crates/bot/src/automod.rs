@@ -15,7 +15,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     hash::{DefaultHasher, Hash as _, Hasher as _},
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -142,6 +142,10 @@ fn wanted_rules(
     ]
 }
 
+/// Serializes the syncs of each server.
+static SYNCING: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
+
 /// What was last applied on each server, to skip unchanged settings.
 static APPLIED: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Mutex::default);
 
@@ -157,6 +161,15 @@ fn fingerprint(rules: &[(u64, Option<Value>)]) -> u64 {
 /// Brings the server's AutoMod rules in line with the settings. Called when
 /// the bot joins or connects to a server, and when its settings change.
 pub async fn sync(app: &App, guild: &str) {
+    // One sync at a time per server: two at once would edit a rule the
+    // other one just deleted.
+    let lock = SYNCING
+        .lock()
+        .unwrap()
+        .entry(guild.to_owned())
+        .or_default()
+        .clone();
+    let _guard = lock.lock().await;
     let config = app.config(guild);
     let wanted = wanted_rules(&config.automod, &config.admins.roles, &app.name);
     let fingerprint = fingerprint(&wanted);
@@ -203,30 +216,33 @@ pub async fn sync(app: &App, guild: &str) {
                 str_of(rule, "id")
             )
         };
-        let result = match (rule, current) {
-            (Some(mut body), Some(current)) => {
-                if let Some(fields) = body.as_object_mut() {
+        let rules_path = format!("/guilds/{guild}/auto-moderation/rules");
+        let create = async |body: &Value| app.api.post(&rules_path, body).await;
+        let (action, result) = match (rule, current) {
+            (Some(body), Some(current)) => {
+                let mut changes = body.clone();
+                if let Some(fields) = changes.as_object_mut() {
                     fields.remove("trigger_type");
                 }
                 let reason = "AutoMod settings changed on the dashboard";
-                app.api
-                    .patch(&path(current), &body, Some(reason))
-                    .await
-                    .map(drop)
+                match app.api.patch(&path(current), &changes, Some(reason)).await {
+                    // Gone in the meantime (deleted by hand): created again.
+                    Err(error) if error.is_not_found() => ("create", create(&body).await),
+                    other => ("update", other),
+                }
             }
-            (Some(body), None) => app
-                .api
-                .post(&format!("/guilds/{guild}/auto-moderation/rules"), &body)
-                .await
-                .map(drop),
+            (Some(body), None) => ("create", create(&body).await),
             (None, Some(current)) if str_of(current, "creator_id") == me => {
                 let reason = "AutoMod protection turned off on the dashboard";
-                app.api.delete(&path(current), Some(reason)).await.map(drop)
+                match app.api.delete(&path(current), Some(reason)).await {
+                    Err(error) if error.is_not_found() => ("delete", Ok(Value::Null)),
+                    other => ("delete", other),
+                }
             }
-            (None, _) => Ok(()),
+            (None, _) => ("none", Ok(Value::Null)),
         };
         if let Err(error) = result {
-            tracing::warn!(guild, kind, %error, "AutoMod rule not applied");
+            tracing::warn!(guild, kind, action, %error, "AutoMod rule not applied");
             failures.push(format!("{}: {}", kind_label(kind), error.user_message()));
         }
     }

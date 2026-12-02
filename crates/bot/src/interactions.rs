@@ -353,6 +353,7 @@ async fn command(ctx: &Ctx) {
         "ban" => moderation::ban(ctx, &options).await,
         "unban" => moderation::unban(ctx, &options).await,
         "kick" => moderation::kick(ctx, &options).await,
+        "purge" => moderation::purge(ctx, &options).await,
         "role" => moderation::role(ctx, &options).await,
         "xp" => xp::manage(ctx, &options).await,
         "giveaway" => giveaway::command(ctx, &options).await,

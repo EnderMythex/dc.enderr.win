@@ -11,6 +11,15 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-02-purge",
+        date: "2026-12-02",
+        title: "/purge, AutoMod fix",
+        items: &[
+            "New /purge command: deletes up to 1000 recent messages of a channel at once. Optionally only those of a member, of bots, with a link or containing a text. Pinned messages are kept.",
+            "AutoMod: a rule deleted on Discord in the meantime is created again instead of failing, and changes saved quickly one after the other no longer collide.",
+        ],
+    },
+    Entry {
         id: "2026-12-02-automod",
         date: "2026-12-02",
         title: "AutoMod: anti-spam, mentions, blocked words, anti-raid",
