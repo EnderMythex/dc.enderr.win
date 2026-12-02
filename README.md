@@ -63,6 +63,7 @@ with their Discord account — and the bot itself. 100 % Rust monorepo.
 | Link lock | `/lockurl` | Link lock: allowed websites, exempt roles and channels |
 | Bot admins | `/ownerbot add\|remove\|list` | Admins: members and roles |
 | Sanctions | `/mute` `/unmute` `/kick` `/ban` (with confirmation) `/unban` | — |
+| Purge | `/purge amount [user] [contains] [bots] [links] [channel]`: deletes up to 1000 recent messages in bulk, pinned ones kept (older than 14 days: one by one, 100 max) | — |
 | Roles | `/role add\|remove`, `/role add-all\|remove-all` (every member, with confirmation) | Welcome: roles given on arrival |
 | Levels | `/rank` (image card) `/leaderboard` (image) `/xp add\|remove\|reset` | Levels: XP rates, announcements, role rewards |
 | Welcome | `/settings welcome`, `/settings preview` | Welcome: channel, message, image; mentions of new members in chosen channels, deleted after a few seconds |

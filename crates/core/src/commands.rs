@@ -336,6 +336,29 @@ pub fn all() -> Vec<Value> {
             vec![option(STRING, "user_id", "Id of the banned user", true)],
         ),
         command("kick", "Kick a member", user_and_reason("Member to kick")),
+        command("purge", "Delete the last messages of a channel quickly", {
+            let mut amount = option(INTEGER, "amount", "How many messages (1-1000)", true);
+            amount["min_value"] = json!(1);
+            amount["max_value"] = json!(1000);
+            vec![
+                amount,
+                option(USER, "user", "Only the messages of this member", false),
+                option(
+                    STRING,
+                    "contains",
+                    "Only the messages containing this text",
+                    false,
+                ),
+                option(
+                    BOOLEAN,
+                    "bots",
+                    "Only the messages of bots and webhooks",
+                    false,
+                ),
+                option(BOOLEAN, "links", "Only the messages with a link", false),
+                target_channel(),
+            ]
+        }),
         command(
             "role",
             "Give or take a role",

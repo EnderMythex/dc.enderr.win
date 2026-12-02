@@ -1,5 +1,5 @@
 //! Moderation commands: channel locks, link blocking, bot admins, mute,
-//! ban, kick and roles.
+//! ban, kick, purge and roles.
 
 use std::time::{Duration, Instant};
 
@@ -820,9 +820,217 @@ pub fn may_be_self_assigned(app: &App, guild_id: &str, role: &str) -> bool {
     role != guild_id && app.guild(guild_id).roles.get(role).copied().unwrap_or(0) & POWERFUL == 0
 }
 
+// ---------------------------------------------------------------- purge
+
+/// Discord bulk-deletes messages up to 14 days old (a margin is kept).
+const BULK_MAX_AGE_MS: i64 = 14 * 86_400_000 - 3_600_000;
+/// Older messages are deleted one by one, up to this many.
+const MAX_OLD_DELETIONS: usize = 100;
+/// How many messages are read at most when looking for matching ones.
+const MAX_SCANNED: usize = 3000;
+
+/// Which messages `/purge` removes.
+#[derive(Default)]
+struct PurgeFilter {
+    user: Option<String>,
+    contains: Option<String>,
+    bots: bool,
+    links: bool,
+}
+
+impl PurgeFilter {
+    fn is_empty(&self) -> bool {
+        self.user.is_none() && self.contains.is_none() && !self.bots && !self.links
+    }
+
+    fn matches(&self, message: &Value) -> bool {
+        if message["pinned"] == true {
+            return false;
+        }
+        let content = str_of(message, "content");
+        self.user
+            .as_ref()
+            .is_none_or(|user| str_of(&message["author"], "id") == user)
+            && self
+                .contains
+                .as_ref()
+                .is_none_or(|text| content.to_lowercase().contains(text.as_str()))
+            && (!self.bots || message["author"]["bot"] == true || !message["webhook_id"].is_null())
+            && (!self.links || blocked_link(content, &[]).is_some())
+    }
+}
+
+/// Milliseconds since 1970 when the message (or anything with this id) was made.
+fn snowflake_ms(id: &str) -> i64 {
+    id.parse::<u64>()
+        .map_or(0, |id| ((id >> 22) + 1_420_070_400_000) as i64)
+}
+
+/// `/purge`: deletes the last messages of a channel, in bulk (pinned
+/// messages are kept), optionally only those of a member, of bots, with a
+/// link or with some text.
+pub async fn purge(ctx: &Ctx, options: &Options) {
+    let amount = options.int("amount").unwrap_or(0).clamp(1, 1000) as usize;
+    let channel = options.str("channel").unwrap_or(&ctx.channel_id).to_owned();
+    let filter = PurgeFilter {
+        user: options.str("user").map(str::to_owned),
+        contains: options
+            .str("contains")
+            .map(|text| text.trim().to_lowercase())
+            .filter(|text| !text.is_empty()),
+        bots: options.bool("bots").unwrap_or(false),
+        links: options.bool("links").unwrap_or(false),
+    };
+    ctx.defer(true).await;
+    let api = &ctx.app.api;
+
+    let cutoff = dc_core::now() * 1000 - BULK_MAX_AGE_MS;
+    let max_scanned = if filter.is_empty() {
+        // Pinned messages are skipped: read a little more.
+        (amount + 50).min(MAX_SCANNED)
+    } else {
+        MAX_SCANNED
+    };
+    let (mut recent, mut old) = (Vec::new(), Vec::new());
+    let mut before: Option<String> = None;
+    let mut scanned = 0;
+    'reading: while recent.len() + old.len() < amount && scanned < max_scanned {
+        let mut path = format!("/channels/{channel}/messages?limit=100");
+        if let Some(before) = &before {
+            path.push_str(&format!("&before={before}"));
+        }
+        let batch = match api.get(&path).await {
+            Ok(batch) => batch.as_array().cloned().unwrap_or_default(),
+            Err(error) => return ctx.reply(Msg::error(&error.user_message())).await,
+        };
+        for message in &batch {
+            scanned += 1;
+            let id = str_of(message, "id").to_owned();
+            before = Some(id.clone());
+            if filter.matches(message) {
+                if snowflake_ms(&id) > cutoff {
+                    recent.push(id);
+                } else {
+                    old.push(id);
+                }
+                if recent.len() + old.len() >= amount {
+                    break 'reading;
+                }
+            }
+        }
+        if batch.len() < 100 {
+            break;
+        }
+    }
+
+    let reason = format!("/purge by {}", str_of(&ctx.user, "username"));
+    let mut deleted = 0;
+    let mut failure = None;
+    for chunk in recent.chunks(100) {
+        let result = if let [id] = chunk {
+            api.delete(&format!("/channels/{channel}/messages/{id}"), Some(&reason))
+                .await
+        } else {
+            api.send(
+                reqwest::Method::POST,
+                &format!("/channels/{channel}/messages/bulk-delete"),
+                Some(&json!({ "messages": chunk })),
+                Some(&reason),
+                &[],
+            )
+            .await
+        };
+        match result {
+            Ok(_) => deleted += chunk.len(),
+            Err(error) => {
+                failure = Some(error.user_message());
+                break;
+            }
+        }
+    }
+    let skipped_old = old.len().saturating_sub(MAX_OLD_DELETIONS);
+    if failure.is_none() {
+        for id in old.iter().take(MAX_OLD_DELETIONS) {
+            match api
+                .delete(&format!("/channels/{channel}/messages/{id}"), Some(&reason))
+                .await
+            {
+                Ok(_) => deleted += 1,
+                Err(error) if error.is_not_found() => {}
+                Err(error) => {
+                    failure = Some(error.user_message());
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut text = format!(
+        "**{deleted}** message{} deleted in <#{channel}>.",
+        if deleted == 1 { "" } else { "s" }
+    );
+    if deleted < amount && failure.is_none() {
+        text.push_str(&format!(
+            "\n-# Only {} matching message{} found in the last {scanned} (pinned messages are kept).",
+            recent.len() + old.len(),
+            if recent.len() + old.len() == 1 { "" } else { "s" }
+        ));
+    }
+    if skipped_old > 0 {
+        text.push_str(&format!(
+            "\n-# {skipped_old} messages older than 14 days were left: Discord only deletes those one by one."
+        ));
+    }
+    if let Some(error) = &failure {
+        text.push_str(&format!("\n**Stopped:** {error}"));
+    }
+    let entry = format!(
+        "**Moderator:** <@{}>\n**Channel:** <#{channel}>\n**Deleted:** {deleted}",
+        ctx.user_id()
+    );
+    logs::moderation(&ctx.app, &ctx.guild_id, "Messages purged", &entry).await;
+    let msg = if failure.is_some() && deleted == 0 {
+        Msg::error(&text)
+    } else {
+        Msg::success("Messages deleted", &text)
+    };
+    ctx.reply(msg).await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn purge_filters() {
+        let message = |author: &str, bot: bool, content: &str, pinned: bool| json!({ "author": { "id": author, "bot": bot }, "content": content, "pinned": pinned, "webhook_id": null });
+        let all = PurgeFilter::default();
+        assert!(all.is_empty());
+        assert!(all.matches(&message("1", false, "hi", false)));
+        assert!(!all.matches(&message("1", false, "hi", true)));
+        let user = PurgeFilter {
+            user: Some("2".into()),
+            ..PurgeFilter::default()
+        };
+        assert!(!user.matches(&message("1", false, "hi", false)));
+        assert!(user.matches(&message("2", false, "hi", false)));
+        let bots = PurgeFilter {
+            bots: true,
+            ..PurgeFilter::default()
+        };
+        assert!(bots.matches(&message("3", true, "", false)));
+        assert!(!bots.matches(&message("1", false, "hi", false)));
+        let links = PurgeFilter {
+            links: true,
+            contains: Some("free".into()),
+            ..PurgeFilter::default()
+        };
+        assert!(links.matches(&message("1", false, "FREE nitro t.me/x", false)));
+        assert!(!links.matches(&message("1", false, "free stuff", false)));
+        // The first message of Discord's epoch, and a 2026 one.
+        assert_eq!(snowflake_ms("0"), 1_420_070_400_000);
+        assert!(snowflake_ms("1445000000000000000") > 1_700_000_000_000);
+    }
 
     #[test]
     fn links_are_detected() {
