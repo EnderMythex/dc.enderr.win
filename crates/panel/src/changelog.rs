@@ -11,6 +11,14 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-04-wallet-scam",
+        date: "2026-12-04",
+        title: "Anti-scam: more wallet buying scams",
+        items: &[
+            "Messages offering SOL for an old or empty Phantom, Axiom or Pump.fun wallet \"used in trading, with dead coins\" are now caught (deleted, author banned).",
+        ],
+    },
+    Entry {
         id: "2026-12-02-purge",
         date: "2026-12-02",
         title: "/purge, AutoMod fix",
