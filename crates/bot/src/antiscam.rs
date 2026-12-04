@@ -193,11 +193,12 @@ const FAMILIES: [&[&str]; 3] = [
         r"\b(?:remote\s+(?:work|job)|work\s+from\s+home|travail\s+a\s+distance|teletravail|job\s+offer|offre\s+d\W?emploi)\b",
         r"\b(?:per|an|a)\s+(?:hour|day|week)\b|\bhourly\b|\bde\s+l\W?heure\b|\bpar\s+(?:heure|jour|semaine)\b|\b(?:payments?|paid)\s+(?:every|each|daily)\b|\bpaiements?\s+tous\b",
     ],
-    // Buying aged wallets ("Phantom wallet with a history, 3-4 SOL").
+    // Buying aged wallets ("Phantom wallet with a history, 3-4 SOL", "I will
+    // pay 3 solana for an old empty Phantom wallet with dead coins").
     &[
-        r"\b(?:purchas\w*|buy\w*|acheter|achete|rachete)\s+(?:\w+\s+){0,4}?(?:wallets?|accounts?|portefeuilles?|comptes?)\b",
-        r"\b(?:base\s+price|offering|valuation|negotiat\w*|je\s+(?:paie|propose))\b|\b\d+(?:\s+\d+)?\s+sol\s+for\b",
-        r"\b(?:transaction\s+(?:history|activity)|history\s+of\s+(?:transactions?|activity)|consistent\s+history|active\s+for|at\s+least\s+(?:\d+|one|two|three|six)\s+(?:months?|years?|weeks?)|longevity|aged\s+wallets?|old\s+wallets?|historique)\b",
+        r"\b(?:purchas\w*|buy\w*|acheter|achete|rachete|get\s+me|sell\s+me|cherche)\s+(?:\w+\s+){0,4}?(?:wallets?|accounts?|portefeuilles?|comptes?)\b",
+        r"\b(?:base\s+price|offering|valuation|negotiat\w*|je\s+(?:paie|propose))\b|\b\d+(?:\s+\d+)?\s+(?:sol|solana)\s+for\b|\b(?:pay|paying|give|giving)\s+(?:you\s+|u\s+)?\d+(?:\s+\d+)?\s+(?:sol|solana|usd|usdt|usdc|dollars?)\b",
+        r"\b(?:transaction\s+(?:history|activity)|history\s+of\s+(?:transactions?|activity)|consistent\s+history|active\s+for|at\s+least\s+(?:\d+|one|two|three|six)\s+(?:months?|years?|weeks?)|longevity|aged\s+wallets?|historique|dead\s+coins?|used\s+in\s+trading|trading\s+history)\b|\b(?:old|empty|aged|used)\s+(?:\w+\s+){0,3}?wallets?\b",
     ],
 ];
 
@@ -726,6 +727,9 @@ mod tests {
              able to verify the account's longevity and usage.",
             "> Yooo any meme coins beginners or you want to learn how to rug need some help reach out to me!! \
              I’m not asking for sol or anything I promise\n> I’ll help with sol to if you’re very serious",
+            "I will pay 3 solana to anyone that can get me an old empty Phantom wallet or axiom maybe pumpfun \
+             wallet that has been used in trading memecoins before and has dead coins using it for my upcoming \
+             token project",
         ] {
             assert!(is_insider_pitch(scam), "{scam}");
         }
@@ -735,6 +739,8 @@ mod tests {
             "I want to buy a new wallet like a ledger, my old one got drained, any advice?",
             "remote work is great, I get paid per hour and can trade memecoins on the side",
             "just bought 10 SOL for my phantom wallet, history looks clean",
+            "my old wallet got drained, I paid 3 sol in fees, can someone help me buy a new wallet?",
+            "can someone get me a ledger wallet? I'll pay you back, my old phantom wallet is empty",
             "the moderators are doing remote work for free lol, dm a mod if you need help",
         ] {
             assert!(!is_insider_pitch(fine), "{fine}");
