@@ -11,6 +11,14 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-07-scam-families",
+        date: "2026-12-07",
+        title: "Anti-scam: three more scam messages",
+        items: &[
+            "Now caught (deleted, author banned): \"join the discord in my bio\" to pump coins together, insider groups with \"DMs wide open\", and \"I'll help the first 20 people earn $40k within 72 hours, reimburse me 10% of your profits\".",
+        ],
+    },
+    Entry {
         id: "2026-12-04-wallet-scam",
         date: "2026-12-04",
         title: "Anti-scam: more wallet buying scams",
