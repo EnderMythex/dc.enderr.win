@@ -11,6 +11,15 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-08-no-reload",
+        date: "2026-12-08",
+        title: "Panel: no more page reloads",
+        items: &[
+            "The bot tabs (Overview, Servers, Commands, Logs, Settings) and the server menu (Admins, Welcome, AutoMod…) change the page in place: no white flash, the menu stays where it is, and the page starts loading when you hover a link.",
+            "Saving settings no longer reloads the page either: the form stays where it was and \"Saved\" shows at the bottom.",
+        ],
+    },
+    Entry {
         id: "2026-12-08-smooth-fast-safe",
         date: "2026-12-08",
         title: "Smoother panel, faster bots, security check",

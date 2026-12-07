@@ -6,7 +6,7 @@ with their Discord account — and the bot itself. 100 % Rust monorepo.
 | Path | Role |
 | --- | --- |
 | `crates/core` (`dc-core`) | Bot registry (`bots/*/bot.toml`), per-server configuration, image rendering, panel-to-bot requests, SQLite helpers. Shared by the panel and the bot. |
-| `crates/panel` (`dc-panel`) | The panel: Axum, server-rendered HTML with Maud (works without JavaScript; a small script adds the unsaved-changes bar and reconnection screen), Docker control via `bollard`. |
+| `crates/panel` (`dc-panel`) | The panel: Axum, server-rendered HTML with Maud (works without JavaScript; a small script adds the unsaved-changes bar, the reconnection screen and page changes without a reload), Docker control via `bollard`. |
 | `crates/bot` (`dc-bot`) | The bot run in each container. Every message uses Discord's Components V2, with image banners and cards. |
 | `bots/<slug>/` | One folder per bot, created by the admin. |
 
@@ -282,7 +282,8 @@ names Coolify gives to containers do not matter.
 - Bot tokens stay in each bot's `.env` (or in `DISCORD_TOKEN_<SLUG>` variables) and are never displayed or baked into images.
 - Strict CSP (`default-src 'none'`), scripts from the panel only, no inline
   script or style. Every page works without JavaScript; `assets/app.js` adds the
-  unsaved-changes bar and the "Recovering connection" screen, and a service
+  unsaved-changes bar, the "Recovering connection" screen and page changes
+  without a reload (tabs, server menu, saves; same-origin fetch, same CSP), and a service
   worker (`/sw.js`) shows that screen instead of the proxy's error page while
   the panel restarts. Answers from the panel carry an `x-dc-panel` header so
   the two can be told apart.
