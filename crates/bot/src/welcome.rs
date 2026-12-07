@@ -195,7 +195,19 @@ pub async fn on_member_add(app: &App, guild_id: &str, member: &Value) {
     if !welcome.enabled {
         return;
     }
-    for role in &welcome.auto_roles {
+    // The verified role is earned with the verification, never given on
+    // arrival: otherwise members would be "already verified" while still
+    // holding the role removed once verified.
+    let verified = config
+        .rules
+        .verified_role
+        .as_ref()
+        .filter(|_| config.rules.verifying());
+    for role in welcome
+        .auto_roles
+        .iter()
+        .filter(|role| Some(*role) != verified)
+    {
         if let Err(error) = app
             .api
             .add_role(guild_id, user_id, role, "Role given on arrival")

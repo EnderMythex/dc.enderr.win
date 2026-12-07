@@ -66,7 +66,14 @@ pub async fn start(ctx: &Ctx) {
             .reply(Msg::warning("Unavailable", text).ephemeral())
             .await;
     };
-    if roles_of(&ctx.member).iter().any(|owned| owned == role) {
+    // Verified role given some other way (an arrival role) while still
+    // holding the role removed once verified: the check runs anyway.
+    let owned = roles_of(&ctx.member);
+    let stuck = rules
+        .remove_role
+        .as_deref()
+        .is_some_and(|old| owned.iter().any(|owned| owned == old));
+    if owned.iter().any(|owned| owned == role) && !stuck {
         let text = "You already have access to the server.";
         return ctx
             .reply(Msg::success("Already verified", text).ephemeral())

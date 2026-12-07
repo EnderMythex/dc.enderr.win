@@ -1271,6 +1271,16 @@ fn github_token_hint(bot: &BotView) -> Markup {
     }
 }
 
+/// The verified role is also an arrival role: verification would be skipped.
+fn verified_on_arrival(config: &GuildConfig) -> bool {
+    config.rules.verifying()
+        && config
+            .rules
+            .verified_role
+            .as_ref()
+            .is_some_and(|role| config.welcome.auto_roles.contains(role))
+}
+
 fn missing_secret(what: &str, keys: &str) -> Markup {
     html! {
         div.notice.warn role="status" {
@@ -1311,6 +1321,9 @@ fn guild_fields(
             let welcome = &config.welcome;
             html! {
                 h2 { "Welcome" }
+                @if verified_on_arrival(config) {
+                    div.notice.warn role="status" { "The verified role of the Verification section is also given on arrival below: it is skipped while verification is on, otherwise every new member would skip the verification. Untick it." }
+                }
                 (switch("enabled", "Welcome new members", "Posts a message when someone joins.", welcome.enabled))
                 (channel_select("channel", "Welcome channel", "", text_channels(), &welcome.channel))
                 (textarea("text", "Message", "Placeholders: {user} mentions the member, {name} their name, {server} the server name, {count} the member number.", &welcome.message, 4, 1800))
@@ -1364,6 +1377,9 @@ fn guild_fields(
             html! {
                 h2 { "Verification" }
                 (switch("enabled", "Verify new members", "Members click Verify, pass the check below and get the verified role.", rules.verifying()))
+                @if verified_on_arrival(config) {
+                    div.notice.warn role="status" { "The verified role is also given to every new member (Welcome › Roles given on arrival). The bot skips it there while verification is on; untick it in the Welcome section." }
+                }
                 @if rules.verifying() && rules.verified_role.is_none() {
                     div.notice.warn role="status" { "Choose the verified role below, or nobody can be verified." }
                 }
