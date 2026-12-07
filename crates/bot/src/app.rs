@@ -25,6 +25,8 @@ pub struct App {
     pub api: Api,
     /// Plain HTTP client, for downloading avatars.
     pub web: reqwest::Client,
+    /// For addresses typed on the dashboard: public addresses only.
+    pub public_web: reqwest::Client,
     pub db: SqlitePool,
     /// The bot folder (`bots/<slug>`): configuration and data live here.
     pub dir: PathBuf,
@@ -176,6 +178,7 @@ impl App {
         Self {
             api,
             web,
+            public_web: crate::netguard::client(),
             db,
             dir,
             owners,

@@ -13,6 +13,7 @@ base64 = "0.22"
 futures-util.workspace = true
 regex = "1"
 reqwest = { workspace = true, features = ["multipart"] }
+url = "2"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

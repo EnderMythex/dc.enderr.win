@@ -25,6 +25,7 @@ mod memecoin;
 mod minecraft;
 mod misty;
 mod moderation;
+mod netguard;
 mod panels;
 mod reminders;
 mod requests;

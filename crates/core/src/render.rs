@@ -41,8 +41,23 @@ pub const BACKGROUND_FILE: &str = "background";
 /// Largest background picture accepted.
 pub const BACKGROUND_MAX_BYTES: usize = 3 * 1024 * 1024;
 
-/// MIME type of a picture, from its first bytes.
+/// Largest picture accepted, in pixels: a small file can hold a huge
+/// picture that would take gigabytes of memory once decoded.
+pub const MAX_PIXELS: u64 = 40_000_000;
+pub const MAX_SIDE: usize = 12_000;
+
+/// MIME type of a picture, from its first bytes. `None` when it is not a
+/// PNG, JPEG, GIF or WebP, or when it is too large to decode safely.
 pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    let size = imagesize::blob_size(bytes).ok()?;
+    if size.width == 0
+        || size.height == 0
+        || size.width > MAX_SIDE
+        || size.height > MAX_SIDE
+        || size.width as u64 * size.height as u64 > MAX_PIXELS
+    {
+        return None;
+    }
     match bytes {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),

@@ -9,6 +9,7 @@ publish.workspace = true
 base64 = "0.22"
 getrandom.workspace = true
 hex.workspace = true
+imagesize = "0.15"
 resvg = { version = "0.49", default-features = false, features = ["text", "raster-images"] }
 serde.workspace = true
 serde_json.workspace = true

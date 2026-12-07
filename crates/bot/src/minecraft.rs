@@ -151,12 +151,17 @@ async fn query(http: &reqwest::Client, address: &str) -> Result<ServerStatus> {
         Some(port) => (host.clone(), port),
         None => srv(http, &host).await.unwrap_or((host.clone(), 25565)),
     };
-    let mut stream = tokio::time::timeout(
+    // Typed on the dashboard: never an address of the host's own network.
+    let socket = tokio::time::timeout(
         TIMEOUT,
-        TcpStream::connect((connect_host.as_str(), connect_port)),
+        crate::netguard::public_socket(&connect_host, connect_port),
     )
     .await
-    .context("timed out")??;
+    .context("timed out")?
+    .context("no public address")?;
+    let mut stream = tokio::time::timeout(TIMEOUT, TcpStream::connect(socket))
+        .await
+        .context("timed out")??;
 
     // Handshake (status state), then the status request.
     let mut handshake = Vec::new();
