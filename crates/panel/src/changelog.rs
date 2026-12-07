@@ -11,6 +11,14 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-07-verified-on-arrival",
+        date: "2026-12-07",
+        title: "Verification: members with the verified role and the blocking role",
+        items: &[
+            "A member who already has the verified role (given on arrival or by an invite link) but still the role removed once verified is no longer told \"Already verified\": they pass the check and the blocking role is removed.",
+        ],
+    },
+    Entry {
         id: "2026-12-07-scam-families",
         date: "2026-12-07",
         title: "Anti-scam: three more scam messages",
