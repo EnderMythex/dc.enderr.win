@@ -81,6 +81,18 @@ pub async fn script() -> impl IntoResponse {
     )
 }
 
+/// Prefetch rules: a page starts loading as soon as a link is pressed, so
+/// switching tabs feels instant (Chrome and Edge; ignored elsewhere).
+pub async fn speculation_rules() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "application/speculationrules+json"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        include_str!("../assets/speculation.json"),
+    )
+}
+
 pub async fn theme_script() -> impl IntoResponse {
     (
         [
@@ -610,6 +622,17 @@ struct CaptchaForm {
     picture: Vec<u8>,
     remove: bool,
     from_background: bool,
+    /// The box was shown ticked: unticking it goes back to random shapes.
+    was_background: bool,
+}
+
+/// Does the slide captcha use the card background picture (same file)?
+pub fn captcha_uses_background(dir: &std::path::Path) -> bool {
+    let read = |name: &str| std::fs::read(dir.join(name)).ok().filter(|b| !b.is_empty());
+    match (read(render::CAPTCHA_FILE), read(render::BACKGROUND_FILE)) {
+        (Some(captcha), Some(background)) => captcha == background,
+        _ => false,
+    }
 }
 
 /// POST /bots/{slug}/captcha — the picture of the slide captcha.
@@ -629,6 +652,7 @@ pub async fn save_captcha(
             "csrf" => form.csrf = field.text().await.map_err(|_| unreadable())?,
             "remove" => form.remove = true,
             "from_background" => form.from_background = true,
+            "was_background" => form.was_background = true,
             _ => {}
         }
     }
@@ -655,7 +679,7 @@ pub async fn save_captcha(
         std::fs::write(&tmp, &picture)?;
         std::fs::rename(&tmp, &file)?;
         Some("picture changed")
-    } else if form.remove && file.exists() {
+    } else if (form.remove || form.was_background) && file.exists() {
         std::fs::remove_file(&file)?;
         Some("back to random shapes")
     } else {
@@ -761,9 +785,16 @@ pub async fn save_background(
             );
             return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
         }
+        // A captcha using the background follows it.
+        let captcha_follows = captcha_uses_background(&def.dir);
         let tmp = def.dir.join(format!(".{}.tmp", render::BACKGROUND_FILE));
         std::fs::write(&tmp, &form.picture)?;
         std::fs::rename(&tmp, &file)?;
+        if captcha_follows {
+            let tmp = def.dir.join(format!(".{}.tmp", render::CAPTCHA_FILE));
+            std::fs::write(&tmp, &form.picture)?;
+            std::fs::rename(&tmp, def.dir.join(render::CAPTCHA_FILE))?;
+        }
         done.push("picture changed".to_owned());
     } else if form.remove && file.exists() {
         std::fs::remove_file(&file)?;

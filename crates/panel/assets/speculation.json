@@ -1,0 +1,14 @@
+{
+  "prefetch": [
+    {
+      "where": {
+        "and": [
+          { "href_matches": "/*" },
+          { "not": { "href_matches": ["/auth/*", "/activity*", "/verify/*", "/bots/*/servers/*/export", "/bots/*/servers/*/preview/*"] } },
+          { "not": { "selector_matches": "[download], [target=_blank], [data-no-prefetch]" } }
+        ]
+      },
+      "eagerness": "conservative"
+    }
+  ]
+}
