@@ -175,12 +175,12 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| Reference {
 });
 
 /// "DM me", "reach out", "send me a friend request", "contacte-moi"...
-const CONTACT: &str = r"\b(?:dm|pm|mp|text|message|inbox|contact|hit|add)\s+me\b|\bdm\s*$|\bdm\s+(?:for|if|now|rn)\b|\breach\s+out\b|\bfriend\s+request\b|\bdemande\s+d\W?ami\b|\bcontacte[rz]?\s+moi\b|\bme\s+contacter\b|\b(?:ecris|envoie)\s+moi\b";
+const CONTACT: &str = r"\b(?:dm|pm|mp|text|message|inbox|contact|hit|add)\s+me\b|\bdm\s*$|\bdm\s+(?:for|if|now|rn)\b|\breach\s+out\b|\bfriend\s+request\b|\bdemande\s+d\W?ami\b|\bcontacte[rz]?\s+moi\b|\bme\s+contacter\b|\b(?:ecris|envoie)\s+moi\b|\bsend\s+me\s+an?\s+(?:dm|pm|message|text)\b|\bdms?\s+(?:are\s+|is\s+)?(?:wide\s+)?open\b|\bask\s+me\s+how\b";
 
 /// Scam families: a message is one when every pattern of a family matches
 /// (on the normalized text). Each pattern alone is a normal sentence; all of
 /// them together are the pitch.
-const FAMILIES: [&[&str]; 3] = [
+const FAMILIES: [&[&str]; 5] = [
     // Insider / calls / "learn how to rug" recruiting.
     &[
         CONTACT,
@@ -192,6 +192,17 @@ const FAMILIES: [&[&str]; 3] = [
         CONTACT,
         r"\b(?:remote\s+(?:work|job)|work\s+from\s+home|travail\s+a\s+distance|teletravail|job\s+offer|offre\s+d\W?emploi)\b",
         r"\b(?:per|an|a)\s+(?:hour|day|week)\b|\bhourly\b|\bde\s+l\W?heure\b|\bpar\s+(?:heure|jour|semaine)\b|\b(?:payments?|paid)\s+(?:every|each|daily)\b|\bpaiements?\s+tous\b",
+    ],
+    // "Join the discord in my bio" to pump coins together.
+    &[
+        r"\b(?:link|discord|telegram|tg|server|group|channel)\s+(?:is\s+)?in\s+(?:my\s+)?bio\b|\b(?:check|see)\s+(?:out\s+)?my\s+bio\b",
+        r"\b(?:pump|launch|snip\w*)\s+(?:and\s+\w+\s+)?(?:meme\s*)?coins?\b|\bcommunity\s+pools?\b|\binsiders?\b|\b(?:calls|signals)\b|\bmeme\s*coins?\b|\b\d{2,4}\s*x\b",
+    ],
+    // "I'll help the first 20 people earn $40k within 72 hours, reimburse me 10%".
+    &[
+        CONTACT,
+        r"\b(?:earn|earning|make|making|get|getting)\s+(?:\w+\s+){0,3}?\d+\s*k?\b(?:\s+\w+){0,4}?\s+(?:within|in)\s+(?:\d+\s*(?:hours?|hrs?|h|days?)|a\s+(?:day|week))",
+        r"\breimburse\w*\b|\b(?:of|from)\s+(?:your|the)\s+profits?\b|\bfirst\s+\d+\s+(?:people|persons|members)\b|\bask\s+me\s+how\b",
     ],
     // Buying aged wallets ("Phantom wallet with a history, 3-4 SOL", "I will
     // pay 3 solana for an old empty Phantom wallet with dead coins").
@@ -727,6 +738,14 @@ mod tests {
              able to verify the account's longevity and usage.",
             "> Yooo any meme coins beginners or you want to learn how to rug need some help reach out to me!! \
              I’m not asking for sol or anything I promise\n> I’ll help with sol to if you’re very serious",
+            "whatsup im building a comm to launch and pump coins, active giveaways, community pools, and more.\n\
+             wanna connect join discord in my bio",
+            "Anyone new to crypto and wanna join an insider group info to trade memecoin and get early legit coins \
+             ca that are up to 50x to 100x so they all find it easier to win same as me \nDMs wide open for insider \
+             group",
+            "I'll help the first 20 people interested on how to  start earning $40k within 72hours ,but you will \
+             reimburse me 10% of your profits when you receive it. Note: only interested people should send a \
+             friend request or  send me a dm!  ask me HOW !",
             "I will pay 3 solana to anyone that can get me an old empty Phantom wallet or axiom maybe pumpfun \
              wallet that has been used in trading memecoins before and has dead coins using it for my upcoming \
              token project",
@@ -739,6 +758,10 @@ mod tests {
             "I want to buy a new wallet like a ledger, my old one got drained, any advice?",
             "remote work is great, I get paid per hour and can trade memecoins on the side",
             "just bought 10 SOL for my phantom wallet, history looks clean",
+            "giveaway every friday on my twitch, link in my bio!",
+            "the dev said the community pool is in the website, check the pinned message",
+            "I made 2k in 3 days on that coin, dm me if you want my entry, I'm happy to explain",
+            "my dms are open if you need help with axiom settings",
             "my old wallet got drained, I paid 3 sol in fees, can someone help me buy a new wallet?",
             "can someone get me a ledger wallet? I'll pay you back, my old phantom wallet is empty",
             "the moderators are doing remote work for free lol, dm a mod if you need help",
