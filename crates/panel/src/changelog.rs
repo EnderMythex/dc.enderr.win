@@ -13,10 +13,9 @@ pub const ENTRIES: &[Entry] = &[
     Entry {
         id: "2026-12-07-verified-on-arrival",
         date: "2026-12-07",
-        title: "Verification: verified role given on arrival",
+        title: "Verification: members with the verified role and the blocking role",
         items: &[
-            "When the verified role is also ticked in Welcome › Roles given on arrival, the bot no longer gives it on arrival while verification is on, and both sections show a warning.",
-            "Members who already have the verified role but still the role removed once verified are no longer told \"Already verified\": they pass the check and that role is removed.",
+            "A member who already has the verified role (given on arrival or by an invite link) but still the role removed once verified is no longer told \"Already verified\": they pass the check and the blocking role is removed.",
         ],
     },
     Entry {
