@@ -799,6 +799,36 @@ body.activity { display: grid; place-items: center; padding: 24px; }
 @keyframes vt-out { to { opacity: 0; } }
 @keyframes vt-in { from { opacity: 0; transform: translateY(6px); } }
 
+/* While a page loads in place: a thin bar at the top. */
+html.loading::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 2px;
+  z-index: 100;
+  background: var(--strong);
+  transform-origin: left;
+  animation: page-load 1.2s cubic-bezier(0.2, 0, 0, 1) both;
+}
+html.loading { cursor: progress; }
+@keyframes page-load { from { transform: scaleX(0); } to { transform: scaleX(0.85); } }
+
+/* "Saved" notice repeated at the bottom after a save without a reload. */
+.notice.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 60;
+  transform: translateX(-50%);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+  animation: toast-in 200ms cubic-bezier(0.2, 0, 0, 1) both;
+  transition: opacity 300ms ease, transform 300ms ease;
+}
+.notice.toast.gone { opacity: 0; transform: translate(-50%, 8px); }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+
 @media (prefers-reduced-motion: reduce) {
   @view-transition { navigation: none; }
+  html.loading::before { animation: none; transform: scaleX(0.85); }
+  .notice.toast { animation: none; transition: none; }
 }
