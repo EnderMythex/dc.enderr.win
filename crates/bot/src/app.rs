@@ -17,6 +17,9 @@ use crate::api::Api;
 
 const PERM_ADMINISTRATOR: u64 = 1 << 3;
 const MESSAGE_CACHE_SIZE: usize = 5000;
+/// A server's configuration file is looked at, at most, this often: every
+/// message reads the configuration several times.
+const CONFIG_RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub struct App {
     pub api: Api,
@@ -101,6 +104,7 @@ pub struct ChannelInfo {
 
 struct CachedConfig {
     modified: Option<SystemTime>,
+    checked: Instant,
     config: Arc<GuildConfig>,
 }
 
@@ -140,12 +144,16 @@ impl MessageCache {
         }
     }
 
-    pub fn get(&self, id: &str) -> Option<CachedMessage> {
-        self.by_id.get(id).cloned()
-    }
-
     pub fn remove(&mut self, id: &str) -> Option<CachedMessage> {
         self.by_id.remove(id)
+    }
+
+    /// New text of an edited message; the old one is returned.
+    pub fn edit(&mut self, id: &str, content: &str) -> Option<CachedMessage> {
+        let cached = self.by_id.get_mut(id)?;
+        let before = cached.clone();
+        cached.content = content.to_owned();
+        Some(before)
     }
 }
 
@@ -222,13 +230,19 @@ impl App {
     /// Configuration of a server, re-read from disk whenever the dashboard
     /// (or a `/settings` command) changed the file.
     pub fn config(&self, guild_id: &str) -> Arc<GuildConfig> {
+        if let Some(cached) = self.configs.lock().unwrap().get(guild_id)
+            && cached.checked.elapsed() < CONFIG_RECHECK
+        {
+            return cached.config.clone();
+        }
         let modified = std::fs::metadata(GuildConfig::path(&self.dir, guild_id))
             .and_then(|meta| meta.modified())
             .ok();
         let mut configs = self.configs.lock().unwrap();
-        if let Some(cached) = configs.get(guild_id)
+        if let Some(cached) = configs.get_mut(guild_id)
             && cached.modified == modified
         {
+            cached.checked = Instant::now();
             return cached.config.clone();
         }
         let config = match GuildConfig::load(&self.dir, guild_id) {
@@ -246,6 +260,7 @@ impl App {
             guild_id.to_owned(),
             CachedConfig {
                 modified,
+                checked: Instant::now(),
                 config: config.clone(),
             },
         );
@@ -261,6 +276,8 @@ impl App {
         let mut config = GuildConfig::load(&self.dir, guild_id)?;
         change(&mut config);
         config.save(&self.dir, guild_id)?;
+        // Read back at once, not after the recheck delay.
+        self.configs.lock().unwrap().remove(guild_id);
         Ok(self.config(guild_id))
     }
 
@@ -567,8 +584,12 @@ mod tests {
                 },
             );
         }
-        assert!(cache.get("0").is_none());
-        assert!(cache.get("1").is_some());
+        assert!(cache.remove("0").is_none());
+        assert_eq!(
+            cache.edit("1", "y").map(|before| before.content),
+            Some("x".into())
+        );
+        assert_eq!(cache.remove("1").map(|now| now.content), Some("y".into()));
         assert!(cache.remove(&MESSAGE_CACHE_SIZE.to_string()).is_some());
     }
 
