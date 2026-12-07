@@ -11,6 +11,17 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-08-smooth-fast-safe",
+        date: "2026-12-08",
+        title: "Smoother panel, faster bots, security check",
+        items: &[
+            "Panel: pages cross-fade when you change tab or section instead of flashing, and a page starts loading as soon as you press a link.",
+            "Settings: \"Use the card background picture\" for the slide captcha stays ticked after saving, follows the background when you change it, and unticking it goes back to random shapes.",
+            "Bots: fewer disk reads on every message and faster database writes, for servers with many members.",
+            "Security: websites of the status panel, the player count address and the Minecraft address can only be public addresses (never the host's own network). Pictures too large to decode safely (over 40 megapixels) are refused. Dependencies updated (SQLite, serde_json, url, cookie).",
+        ],
+    },
+    Entry {
         id: "2026-12-07-verified-on-arrival",
         date: "2026-12-07",
         title: "Verification: members with the verified role and the blocking role",

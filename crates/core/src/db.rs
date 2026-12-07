@@ -1,6 +1,8 @@
 use std::{str::FromStr, time::Duration};
 
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+};
 
 pub type Db = SqlitePool;
 
@@ -10,6 +12,9 @@ pub async fn open(url: &str) -> Result<Db, sqlx::Error> {
         .create_if_missing(true)
         .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal)
+        // Safe with WAL (a crash can only lose the last commits, never
+        // corrupt the file) and much faster for frequent writes like XP.
+        .synchronous(SqliteSynchronous::Normal)
         .busy_timeout(Duration::from_secs(5));
 
     if let Some(parent) = options.get_filename().parent()

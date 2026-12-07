@@ -580,9 +580,9 @@ pub async fn get_giveaway(
     guild: &str,
     number: i64,
 ) -> Result<Option<Giveaway>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {GIVEAWAY_COLUMNS} FROM giveaways WHERE guild_id = ? AND number = ?"
-    ))
+    )))
     .bind(guild)
     .bind(number)
     .fetch_optional(db)
@@ -591,9 +591,9 @@ pub async fn get_giveaway(
 
 /// Giveaways of a server that are still running, soonest first.
 pub async fn running_giveaways(db: &SqlitePool, guild: &str) -> Result<Vec<Giveaway>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {GIVEAWAY_COLUMNS} FROM giveaways WHERE guild_id = ? AND ended = 0 ORDER BY ends_at"
-    ))
+    )))
     .bind(guild)
     .fetch_all(db)
     .await
@@ -601,9 +601,9 @@ pub async fn running_giveaways(db: &SqlitePool, guild: &str) -> Result<Vec<Givea
 
 /// Running giveaways, on every server, whose time is up.
 pub async fn due_giveaways(db: &SqlitePool, now: i64) -> Result<Vec<Giveaway>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {GIVEAWAY_COLUMNS} FROM giveaways WHERE ended = 0 AND ends_at <= ? AND message_id != ''"
-    ))
+    )))
     .bind(now)
     .fetch_all(db)
     .await
@@ -640,9 +640,9 @@ pub async fn finish_giveaway(
 
 pub async fn delete_giveaway(db: &SqlitePool, guild: &str, number: i64) -> Result<(), sqlx::Error> {
     for table in ["giveaway_entries", "giveaways"] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE guild_id = ? AND number = ?"
-        ))
+        )))
         .bind(guild)
         .bind(number)
         .execute(db)
@@ -840,9 +840,9 @@ pub async fn get_todo(
     guild: &str,
     number: i64,
 ) -> Result<Option<Todo>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {TODO_COLUMNS} FROM todos WHERE guild_id = ? AND number = ?"
-    ))
+    )))
     .bind(guild)
     .bind(number)
     .fetch_optional(db)
@@ -851,9 +851,9 @@ pub async fn get_todo(
 
 /// Tasks still to do, oldest first.
 pub async fn open_todos(db: &SqlitePool, guild: &str) -> Result<Vec<Todo>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {TODO_COLUMNS} FROM todos WHERE guild_id = ? AND done = 0 ORDER BY number"
-    ))
+    )))
     .bind(guild)
     .fetch_all(db)
     .await
@@ -865,10 +865,10 @@ pub async fn done_todos(
     guild: &str,
     limit: i64,
 ) -> Result<Vec<Todo>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {TODO_COLUMNS} FROM todos WHERE guild_id = ? AND done = 1
          ORDER BY done_at DESC, number DESC LIMIT ?"
-    ))
+    )))
     .bind(guild)
     .bind(limit)
     .fetch_all(db)

@@ -933,10 +933,15 @@ pub fn bot_settings(
                 p.hint { "PNG, JPEG, GIF or WebP, 3 MB at most. A busy, detailed picture makes the hole harder to spot for robots (about 460 × 220 or larger)." }
             }
             @if has_background {
+                @let uses_background = crate::routes::captcha_uses_background(&bot.def.dir);
+                @if uses_background {
+                    input type="hidden" name="was_background" value="on";
+                }
                 label.check {
-                    input type="checkbox" name="from_background" value="on";
+                    input type="checkbox" name="from_background" value="on" checked[uses_background];
                     span { "Use the card background picture" }
                 }
+                p.hint { "It follows the card background when you change it. Untick to go back to random shapes." }
             }
             @if has_captcha {
                 label.check {

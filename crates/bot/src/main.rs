@@ -25,6 +25,7 @@ mod memecoin;
 mod minecraft;
 mod misty;
 mod moderation;
+mod netguard;
 mod panels;
 mod reminders;
 mod requests;
@@ -393,17 +394,11 @@ async fn dispatch(app: &Arc<App>, kind: &str, d: Value) {
             let Some(content) = d["content"].as_str().map(str::to_owned) else {
                 return;
             };
-            let before = {
-                let mut messages = app.messages.lock().unwrap();
-                let before = messages.get(str_of(&d, "id"));
-                if let Some(cached) = &before {
-                    let mut updated = cached.clone();
-                    updated.content = content.clone();
-                    messages.remove(str_of(&d, "id"));
-                    messages.insert(str_of(&d, "id").to_owned(), updated);
-                }
-                before
-            };
+            let before = app
+                .messages
+                .lock()
+                .unwrap()
+                .edit(str_of(&d, "id"), &content);
             let Some(before) =
                 before.filter(|cached| !cached.from_bot && cached.content != content)
             else {

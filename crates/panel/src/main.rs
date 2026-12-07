@@ -112,6 +112,7 @@ fn app(state: AppState) -> Router {
         .route("/assets/app.css", get(routes::stylesheet))
         .route("/assets/app.js", get(routes::script))
         .route("/assets/theme.js", get(routes::theme_script))
+        .route("/assets/speculation.json", get(routes::speculation_rules))
         .route("/patch-notes", get(routes::patch_notes))
         .route("/sw.js", get(routes::service_worker))
         .route("/offline", get(routes::offline))
@@ -271,6 +272,16 @@ async fn harden_and_log(State(state): State<AppState>, request: Request, next: N
     );
     if !in_activity {
         headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        let is_page = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/html"));
+        if is_page {
+            headers.insert(
+                "speculation-rules",
+                HeaderValue::from_static("\"/assets/speculation.json\""),
+            );
+        }
     }
     headers.insert(
         header::REFERRER_POLICY,

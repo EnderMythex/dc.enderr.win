@@ -41,13 +41,8 @@ async fn check(app: &App, url: &str) -> (Option<u16>, u64) {
         return (*status, *ms);
     }
     let start = Instant::now();
-    let status = app
-        .web
-        .get(url)
-        .timeout(Duration::from_secs(10))
-        .send()
+    let status = crate::netguard::get(&app.public_web, url, Duration::from_secs(10))
         .await
-        .ok()
         .map(|r| r.status().as_u16());
     let ms = start.elapsed().as_millis() as u64;
     let mut checks = app.site_checks.lock().unwrap();
@@ -63,16 +58,12 @@ async fn players(app: &App, url: &str) -> Option<u64> {
     if url.is_empty() {
         return None;
     }
-    let answer: serde_json::Value = app
-        .web
-        .get(url)
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
+    let answer: serde_json::Value =
+        crate::netguard::get(&app.public_web, url, Duration::from_secs(10))
+            .await?
+            .json()
+            .await
+            .ok()?;
     answer.get("players")?.as_u64()
 }
 

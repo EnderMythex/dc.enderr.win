@@ -81,6 +81,18 @@ pub async fn script() -> impl IntoResponse {
     )
 }
 
+/// Prefetch rules: a page starts loading as soon as a link is pressed, so
+/// switching tabs feels instant (Chrome and Edge; ignored elsewhere).
+pub async fn speculation_rules() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "application/speculationrules+json"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        include_str!("../assets/speculation.json"),
+    )
+}
+
 pub async fn theme_script() -> impl IntoResponse {
     (
         [
@@ -354,8 +366,9 @@ fn image_data(bytes: &[u8], max: usize, what: &str) -> Result<String, String> {
             max / 1024 / 1024
         ));
     }
-    let mime = render::image_type(bytes)
-        .ok_or_else(|| format!("The {what} must be a PNG, JPEG, GIF or WebP image."))?;
+    let mime = render::image_type(bytes).ok_or_else(|| {
+        format!("The {what} must be a PNG, JPEG, GIF or WebP image (40 megapixels at most).")
+    })?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
     Ok(format!("data:{mime};base64,{encoded}"))
 }
@@ -610,6 +623,17 @@ struct CaptchaForm {
     picture: Vec<u8>,
     remove: bool,
     from_background: bool,
+    /// The box was shown ticked: unticking it goes back to random shapes.
+    was_background: bool,
+}
+
+/// Does the slide captcha use the card background picture (same file)?
+pub fn captcha_uses_background(dir: &std::path::Path) -> bool {
+    let read = |name: &str| std::fs::read(dir.join(name)).ok().filter(|b| !b.is_empty());
+    match (read(render::CAPTCHA_FILE), read(render::BACKGROUND_FILE)) {
+        (Some(captcha), Some(background)) => captcha == background,
+        _ => false,
+    }
 }
 
 /// POST /bots/{slug}/captcha — the picture of the slide captcha.
@@ -629,6 +653,7 @@ pub async fn save_captcha(
             "csrf" => form.csrf = field.text().await.map_err(|_| unreadable())?,
             "remove" => form.remove = true,
             "from_background" => form.from_background = true,
+            "was_background" => form.was_background = true,
             _ => {}
         }
     }
@@ -648,14 +673,14 @@ pub async fn save_captcha(
         }
         if render::image_type(&picture).is_none() {
             return Err(AppError::BadRequest(
-                "The picture must be a PNG, JPEG, GIF or WebP image.",
+                "The picture must be a PNG, JPEG, GIF or WebP image (40 megapixels at most).",
             ));
         }
         let tmp = def.dir.join(format!(".{}.tmp", render::CAPTCHA_FILE));
         std::fs::write(&tmp, &picture)?;
         std::fs::rename(&tmp, &file)?;
         Some("picture changed")
-    } else if form.remove && file.exists() {
+    } else if (form.remove || form.was_background) && file.exists() {
         std::fs::remove_file(&file)?;
         Some("back to random shapes")
     } else {
@@ -740,7 +765,7 @@ pub async fn save_background(
         let problem = if form.picture.len() > render::BACKGROUND_MAX_BYTES {
             Some("The picture is too large (3 MB at most).")
         } else if render::image_type(&form.picture).is_none() {
-            Some("The picture must be a PNG, JPEG, GIF or WebP image.")
+            Some("The picture must be a PNG, JPEG, GIF or WebP image (40 megapixels at most).")
         } else {
             None
         };
@@ -761,9 +786,16 @@ pub async fn save_background(
             );
             return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
         }
+        // A captcha using the background follows it.
+        let captcha_follows = captcha_uses_background(&def.dir);
         let tmp = def.dir.join(format!(".{}.tmp", render::BACKGROUND_FILE));
         std::fs::write(&tmp, &form.picture)?;
         std::fs::rename(&tmp, &file)?;
+        if captcha_follows {
+            let tmp = def.dir.join(format!(".{}.tmp", render::CAPTCHA_FILE));
+            std::fs::write(&tmp, &form.picture)?;
+            std::fs::rename(&tmp, def.dir.join(render::CAPTCHA_FILE))?;
+        }
         done.push("picture changed".to_owned());
     } else if form.remove && file.exists() {
         std::fs::remove_file(&file)?;
@@ -862,11 +894,20 @@ pub async fn power(
 mod tests {
     use super::*;
 
+    /// A PNG header announcing a picture of this size.
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend(width.to_be_bytes());
+        png.extend(height.to_be_bytes());
+        png.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        png
+    }
+
     #[test]
     fn uploaded_images() {
-        let png = [0x89, b'P', b'N', b'G', 0, 0];
+        let png = png_header(400, 200);
         assert!(
-            image_data(&png, 10, "picture")
+            image_data(&png, 1000, "picture")
                 .unwrap()
                 .starts_with("data:image/png;base64,")
         );
@@ -876,12 +917,15 @@ mod tests {
                 .contains("banner")
         );
         assert!(
-            image_data(&png, 3, "banner")
+            image_data(&png, png.len() - 1, "banner")
                 .unwrap_err()
                 .contains("too large")
         );
-        let webp = *b"RIFF\0\0\0\0WEBPVP8 ";
+        let webp = *b"RIFF\x1a\0\0\0WEBPVP8L\x0d\0\0\0\x2f\0\0\0\0";
         assert_eq!(render::image_type(&webp), Some("image/webp"));
+        // A few bytes announcing a 30000 × 30000 picture: refused.
+        assert_eq!(render::image_type(&png_header(30_000, 30_000)), None);
+        assert_eq!(render::image_type(&png_header(8_000, 8_000)), None);
     }
 
     #[test]

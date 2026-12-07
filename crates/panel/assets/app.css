@@ -784,3 +784,21 @@ body.activity { display: grid; place-items: center; padding: 24px; }
   .alert-row { grid-template-columns: 1fr 1fr; padding-bottom: 8px; border-bottom: 1px dashed var(--border); }
   .alert-row input[name="alert_repo"], .alert-row input[name="alert_download"] { grid-column: 1 / -1; }
 }
+
+/* ------------------------------------------------------------ page changes */
+
+/* Browsers with view transitions cross-fade from page to page instead of
+   flashing a blank page; the top bar, the tabs and the server menu stay put. */
+@view-transition { navigation: auto; }
+.topbar { view-transition-name: topbar; }
+.tabs { view-transition-name: tabs; }
+.guild-layout > .side-nav { view-transition-name: side-nav; }
+::view-transition-group(*) { animation-duration: 180ms; animation-timing-function: cubic-bezier(0.2, 0, 0, 1); }
+::view-transition-old(root) { animation: 120ms ease-out both vt-out; }
+::view-transition-new(root) { animation: 180ms cubic-bezier(0.2, 0, 0, 1) both vt-in; }
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; transform: translateY(6px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
+}
