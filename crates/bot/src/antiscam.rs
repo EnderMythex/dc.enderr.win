@@ -175,12 +175,12 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| Reference {
 });
 
 /// "DM me", "reach out", "send me a friend request", "contacte-moi"...
-const CONTACT: &str = r"\b(?:dm|pm|mp|text|message|inbox|contact|hit|add)\s+me\b|\bdm\s*$|\bdm\s+(?:for|if|now|rn)\b|\breach\s+out\b|\bfriend\s+request\b|\bdemande\s+d\W?ami\b|\bcontacte[rz]?\s+moi\b|\bme\s+contacter\b|\b(?:ecris|envoie)\s+moi\b|\bsend\s+me\s+an?\s+(?:dm|pm|message|text)\b|\bdms?\s+(?:are\s+|is\s+)?(?:wide\s+)?open\b|\bask\s+me\s+how\b";
+const CONTACT: &str = r"\b(?:dm|pm|mp|text|message|inbox|contact|hit|add)\s+me\b|\bdm\s*$|\bdm\s+(?:for|if|now|rn)\b|\breach\s+out\b|\bfriend\s+request\b|\bdemande\s+d\W?ami\b|\bcontacte[rz]?\s+moi\b|\bme\s+contacter\b|\b(?:ecris|envoie)\s+moi\b|\bsend\s+me\s+an?\s+(?:dm|pm|message|text)\b|\bdms?\s+(?:are\s+|is\s+)?(?:wide\s+)?open\b|\bask\s+me\s+how\b|\b(?:viens|passe|ecris|parle)\s+(?:moi\s+)?en\s+(?:dm|mp|prive)\b";
 
 /// Scam families: a message is one when every pattern of a family matches
 /// (on the normalized text). Each pattern alone is a normal sentence; all of
 /// them together are the pitch.
-const FAMILIES: [&[&str]; 5] = [
+const FAMILIES: [&[&str]; 6] = [
     // Insider / calls / "learn how to rug" recruiting.
     &[
         CONTACT,
@@ -210,6 +210,13 @@ const FAMILIES: [&[&str]; 5] = [
         r"\b(?:purchas\w*|buy\w*|acheter|achete|rachete|get\s+me|sell\s+me|cherche)\s+(?:\w+\s+){0,4}?(?:wallets?|accounts?|portefeuilles?|comptes?)\b",
         r"\b(?:base\s+price|offering|valuation|negotiat\w*|je\s+(?:paie|propose))\b|\b\d+(?:\s+\d+)?\s+(?:sol|solana)\s+for\b|\b(?:pay|paying|give|giving)\s+(?:you\s+|u\s+)?\d+(?:\s+\d+)?\s+(?:sol|solana|usd|usdt|usdc|dollars?)\b",
         r"\b(?:transaction\s+(?:history|activity)|history\s+of\s+(?:transactions?|activity)|consistent\s+history|active\s+for|at\s+least\s+(?:\d+|one|two|three|six)\s+(?:months?|years?|weeks?)|longevity|aged\s+wallets?|historique|dead\s+coins?|used\s+in\s+trading|trading\s+history)\b|\b(?:old|empty|aged|used)\s+(?:\w+\s+){0,3}?wallets?\b",
+    ],
+    // Trading team recruiting ("Je monte une équipe de traders... memecoins...
+    // envoie-moi un message en DM").
+    &[
+        CONTACT,
+        r"\b(?:je\s+(?:monte|cree|lance|forme|recrute)|rejoindre|rejoins|integrer|building|starting|creating|forming|putting\s+together|recruiting\s+for|join\s+my|joining\s+my)\s+(?:\w+'|\w+\s+){0,3}?(?:equipe|team|squad|crew|groupe|group)\b|\b(?:equipe|team|groupe|group)\s+(?:de|of)\s+traders?\b",
+        r"\b(?:meme\s*coins?|crypto|trades?|trading|traders?)\b",
     ],
 ];
 
@@ -749,6 +756,14 @@ mod tests {
             "I will pay 3 solana to anyone that can get me an old empty Phantom wallet or axiom maybe pumpfun \
              wallet that has been used in trading memecoins before and has dead coins using it for my upcoming \
              token project",
+            "Je monte une équipe de traders.\n\nOn va suivre les memecoins en temps réel, repérer les \
+             opportunités ensemble et débriefer nos trades chaque semaine. Je vous montrerai mes entrées, mes \
+             sorties et comment je gère le risque quand un trade tourne mal.\n\nJ’ai déjà fait de belles semaines \
+             en trading. Je vous partagerai les trades qui ont fait la différence et les erreurs qui m’ont coûté \
+             de l’argent. Les résultats varient d’une semaine à l’autre et le risque de perdre du capital est \
+             réel.\n\nTu veux rejoindre l’équipe ? Envoie-moi un message en DM et je t’explique comment ça se passe.",
+            "I'm building a team of traders, we follow memecoins live and review our trades every week. Want in? \
+             DM me",
         ] {
             assert!(is_insider_pitch(scam), "{scam}");
         }
@@ -765,6 +780,9 @@ mod tests {
             "my old wallet got drained, I paid 3 sol in fees, can someone help me buy a new wallet?",
             "can someone get me a ledger wallet? I'll pay you back, my old phantom wallet is empty",
             "the moderators are doing remote work for free lol, dm a mod if you need help",
+            "on monte une équipe pour le tournoi minecraft, envoie-moi un message si tu veux jouer",
+            "je cherche une équipe pour apprendre le trading, quelqu'un a des conseils ?",
+            "join the team voice channel for the trading talk tonight, no need to dm me",
         ] {
             assert!(!is_insider_pitch(fine), "{fine}");
         }
