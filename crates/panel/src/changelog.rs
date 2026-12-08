@@ -11,6 +11,14 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-08-trading-team",
+        date: "2026-12-08",
+        title: "Anti-scam: \"trading team\" recruiting",
+        items: &[
+            "Now caught (deleted, author banned): \"Je monte une équipe de traders… memecoins… envoie-moi un message en DM\" and its English version (\"building a team of traders… DM me\").",
+        ],
+    },
+    Entry {
         id: "2026-12-08-no-reload",
         date: "2026-12-08",
         title: "Panel: no more page reloads",
