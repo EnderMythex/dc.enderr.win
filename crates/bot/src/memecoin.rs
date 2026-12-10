@@ -211,7 +211,7 @@ async fn tokens(app: &App, addresses: &[String]) -> Vec<String> {
 }
 
 /// Days the author of a message has been on the server, if Discord says.
-pub(crate) fn days_on_server(message: &Value) -> Option<i64> {
+fn days_on_server(message: &Value) -> Option<i64> {
     let joined = members::parse_timestamp(str_of(&message["member"], "joined_at"))?;
     Some((dc_core::now() - joined).max(0) / 86_400)
 }
