@@ -180,7 +180,7 @@ const CONTACT: &str = r"\b(?:dm|pm|mp|text|message|inbox|contact|hit|add)\s+me\b
 /// Scam families: a message is one when every pattern of a family matches
 /// (on the normalized text). Each pattern alone is a normal sentence; all of
 /// them together are the pitch.
-const FAMILIES: [&[&str]; 6] = [
+const FAMILIES: [&[&str]; 7] = [
     // Insider / calls / "learn how to rug" recruiting.
     &[
         CONTACT,
@@ -217,6 +217,13 @@ const FAMILIES: [&[&str]; 6] = [
         CONTACT,
         r"\b(?:je\s+(?:monte|cree|lance|forme|recrute)|rejoindre|rejoins|integrer|building|starting|creating|forming|putting\s+together|recruiting\s+for|join\s+my|joining\s+my)\s+(?:\w+'|\w+\s+){0,3}?(?:equipe|team|squad|crew|groupe|group)\b|\b(?:equipe|team|groupe|group)\s+(?:de|of)\s+traders?\b",
         r"\b(?:meme\s*coins?|crypto|trades?|trading|traders?)\b",
+    ],
+    // Trading "mentor" asking for a keyword in DM ("Send me an inbox with the
+    // word READY, let's discuss how you can get started").
+    &[
+        r"\b(?:send|dm|text|message|inbox|write|reply|comment)\s+(?:me\s+)?(?:\w+\s+){0,3}?(?:with\s+)?(?:the\s+)?(?:word|keyword|mot)\s+\w+|\b(?:dm|text|message|inbox)\s+me\s+(?:ready|start|info|yes|interested)\b",
+        r"\b(?:meme\s*coins?|crypto|trades?|trading|traders?|forex|profits?)\b",
+        r"\bready\s+to\s+(?:learn|take\s+action|change|start|earn|grow)\b|\bwork\s+with\s+(?:people|individuals|serious)\b|\bget\s+started\b|\byour\s+chance\b|\bnext\s+step\b|\bmentor\w*\b|\bcoach\w*\b|\bdon\W?t\s+(?:just\s+)?scroll\b",
     ],
 ];
 
@@ -762,6 +769,11 @@ mod tests {
              en trading. Je vous partagerai les trades qui ont fait la différence et les erreurs qui m’ont coûté \
              de l’argent. Les résultats varient d’une semaine à l’autre et le risque de perdre du capital est \
              réel.\n\nTu veux rejoindre l’équipe ? Envoie-moi un message en DM et je t’explique comment ça se passe.",
+            "If you’re tired of figuring everything out alone, making costly mistakes, or watching others grow \
+             while you’re still trying to understand the game, this is your chance to change that.\n\nI’m looking \
+             to work with people who are genuinely ready to learn, take action, and improve.\n\nDon’t just scroll \
+             past this. Send me an 📥 with the word “READY”, and let’s discuss how you can get started.\n\nYour next \
+             step towards becoming a more informed trader starts with learning. Let’s get to work! 🤝🔥",
             "I'm building a team of traders, we follow memecoins live and review our trades every week. Want in? \
              DM me",
         ] {
@@ -780,6 +792,8 @@ mod tests {
             "my old wallet got drained, I paid 3 sol in fees, can someone help me buy a new wallet?",
             "can someone get me a ledger wallet? I'll pay you back, my old phantom wallet is empty",
             "the moderators are doing remote work for free lol, dm a mod if you need help",
+            "reply with the word ready when you're in the voice channel, the trading quiz starts soon",
+            "send me a message with the word trade if you want to swap skins, I'm tired of waiting",
             "on monte une équipe pour le tournoi minecraft, envoie-moi un message si tu veux jouer",
             "je cherche une équipe pour apprendre le trading, quelqu'un a des conseils ?",
             "join the team voice channel for the trading talk tonight, no need to dm me",
