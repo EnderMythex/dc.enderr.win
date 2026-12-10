@@ -234,6 +234,35 @@ static FAMILY_PATTERNS: LazyLock<Vec<Vec<Regex>>> = LazyLock::new(|| {
         .collect()
 });
 
+/// "I'm new, trying to start trading, someone will help? dm me": the bait of
+/// fresh accounts that pull helpers into DMs. A real beginner can write the
+/// same, so it only counts from members who joined less than
+/// [`NEWCOMER_DAYS`] days ago.
+const NEWCOMER_BAIT: [&str; 4] = [
+    CONTACT,
+    r"\b(?:i\s*'?\s*m|i\s+am)\s+(?:\w+\s+){0,2}?new\b|\bnew\s+(?:here|to\s+(?:crypto|trading|meme\s*coins?|this))\b|\bbeginners?\b|\bnewbie\b|\b(?:trying|want|wanna|looking)\s+to\s+(?:start|learn|get\s+into)\b|\bje\s+(?:suis\s+)?(?:nouveau|debutant)\w*\b|\bje\s+(?:veux|voudrais)\s+(?:commencer|apprendre)\b",
+    r"\b(?:someone|anyone|somebody|anybody|who|quelqu\W?un)\b.{0,40}\b(?:help|teach|guide|show|mentor|aider|apprendre|montrer)\b|\b(?:help|teach|guide|show)\s+me\b|\bm\W?aider\b",
+    r"\b(?:trad\w*|crypto|meme\s*coins?|forex|sol|solana)\b",
+];
+
+/// Days on the server under which [`NEWCOMER_BAIT`] counts.
+const NEWCOMER_DAYS: i64 = 7;
+
+static NEWCOMER_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    NEWCOMER_BAIT
+        .iter()
+        .map(|p| Regex::new(p).unwrap())
+        .collect()
+});
+
+/// The newcomer bait (without the join date check).
+pub fn is_newcomer_bait(content: &str) -> bool {
+    let text = normalize(content);
+    NEWCOMER_PATTERNS
+        .iter()
+        .all(|pattern| pattern.is_match(&text))
+}
+
 /// A loose comparison with the known pitch: scammers reword it a little,
 /// while single keywords would catch real conversations.
 pub fn is_insider_pitch(content: &str) -> bool {
@@ -616,6 +645,18 @@ pub async fn check(app: &App, guild: &str, message: &Value) -> bool {
         return true;
     }
 
+    if rules.insider
+        && crate::memecoin::days_on_server(message).is_some_and(|days| days < NEWCOMER_DAYS)
+        && is_newcomer_bait(content)
+    {
+        if let Some(sanction) =
+            delete_and_ban(app, guild, message, "Scam bait posted by a new member").await
+        {
+            report(app, guild, message, "Scam message removed", sanction, None).await;
+        }
+        return true;
+    }
+
     false
 }
 
@@ -734,6 +775,24 @@ mod tests {
         assert!(!is_insider_pitch(
             "the dev is an insider, I aped in early and now I'm down 50%"
         ));
+    }
+
+    #[test]
+    fn newcomer_bait() {
+        for bait in [
+            "Hi im new im trying to start trading someone will help ?if yes dm me",
+            "hey guys I'm new to crypto, can anyone teach me how to trade memecoins? dm me",
+            "salut je suis nouveau, quelqu'un peut m'aider à commencer le trading ? écris-moi",
+        ] {
+            assert!(is_newcomer_bait(bait), "{bait}");
+        }
+        for fine in [
+            "I'm new here, can someone help me find the rules channel?",
+            "im new to trading, any good guide in the pinned messages?",
+            "can someone help me with the bot? dm me the command",
+        ] {
+            assert!(!is_newcomer_bait(fine), "{fine}");
+        }
     }
 
     #[test]
