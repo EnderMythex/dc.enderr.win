@@ -11,6 +11,9 @@
 //! 3. Pictures of "I make you rich, DM me" recruiting ads, read by Gemini:
 //!    deleted, author banned; the staff gets the picture with an Unban button.
 //!
+//! 4. The same message posted in 3 channels or more within 15 minutes:
+//!    every copy deleted, author timed out for a day.
+//!
 //! A ban falls back to a kick, then to the longest timeout (28 days). A
 //! member banned in the last minute has their next messages deleted at once
 //! (the same scam posted in several channels).
@@ -233,6 +236,66 @@ static FAMILY_PATTERNS: LazyLock<Vec<Vec<Regex>>> = LazyLock::new(|| {
         .map(|family| family.iter().map(|p| Regex::new(p).unwrap()).collect())
         .collect()
 });
+
+/// Channels the same text must reach to count as spam across channels.
+const CROSSPOST_CHANNELS: usize = 3;
+const CROSSPOST_WINDOW: Duration = Duration::from_secs(15 * 60);
+/// Shorter texts ("gm", "thanks") are often the same in several channels.
+const CROSSPOST_MIN_CHARS: usize = 20;
+const CROSSPOST_TIMEOUT_SECS: i64 = 86_400;
+const CROSSPOST_MAX_TRACKED: usize = 5000;
+
+struct Posted {
+    at: Instant,
+    channel: String,
+    id: String,
+    text: u64,
+}
+
+type PostedByMember = HashMap<(String, String), Vec<Posted>>;
+static POSTED: LazyLock<Mutex<PostedByMember>> = LazyLock::new(Mutex::default);
+
+/// The key of a message for the cross-channel check, if long enough.
+fn crosspost_key(content: &str) -> Option<u64> {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let text = normalize(content);
+    (text.chars().filter(|c| *c != ' ').count() >= CROSSPOST_MIN_CHARS).then(|| {
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        hasher.finish()
+    })
+}
+
+/// Records a message; returns every copy (channel, message) once the same
+/// text reached [`CROSSPOST_CHANNELS`] channels.
+fn record_post(key: (String, String), post: Posted, now: Instant) -> Option<Vec<(String, String)>> {
+    let mut all = POSTED.lock().unwrap();
+    if all.len() > CROSSPOST_MAX_TRACKED {
+        all.retain(|_, list| {
+            list.last()
+                .is_some_and(|last| now.duration_since(last.at) < CROSSPOST_WINDOW)
+        });
+    }
+    let list = all.entry(key).or_default();
+    list.retain(|p| now.duration_since(p.at) <= CROSSPOST_WINDOW);
+    let text = post.text;
+    list.push(post);
+    let channels: HashSet<&str> = list
+        .iter()
+        .filter(|p| p.text == text)
+        .map(|p| p.channel.as_str())
+        .collect();
+    if channels.len() < CROSSPOST_CHANNELS {
+        return None;
+    }
+    let copies = list
+        .iter()
+        .filter(|p| p.text == text)
+        .map(|p| (p.channel.clone(), p.id.clone()))
+        .collect();
+    list.retain(|p| p.text != text);
+    Some(copies)
+}
 
 /// A loose comparison with the known pitch: scammers reword it a little,
 /// while single keywords would catch real conversations.
@@ -616,7 +679,68 @@ pub async fn check(app: &App, guild: &str, message: &Value) -> bool {
         return true;
     }
 
+    if rules.insider
+        && let Some(text) = crosspost_key(content)
+    {
+        let post = Posted {
+            at: Instant::now(),
+            channel: str_of(message, "channel_id").to_owned(),
+            id: str_of(message, "id").to_owned(),
+            text,
+        };
+        let key = (guild.to_owned(), user.to_owned());
+        if let Some(copies) = record_post(key, post, Instant::now()) {
+            crosspost(app, guild, user, message, &copies).await;
+            return true;
+        }
+    }
+
     false
+}
+
+/// Removes every copy of a message posted across channels and times the
+/// author out.
+async fn crosspost(
+    app: &App,
+    guild: &str,
+    user: &str,
+    message: &Value,
+    copies: &[(String, String)],
+) {
+    let reason = "Same message posted in several channels";
+    let deletions = copies
+        .iter()
+        .map(|(channel, id)| app.api.delete_message(channel, id));
+    let (_, timed_out) = tokio::join!(
+        futures_util::future::join_all(deletions),
+        timeout(app, guild, user, CROSSPOST_TIMEOUT_SECS, reason)
+    );
+    let channels: Vec<String> = copies
+        .iter()
+        .map(|(channel, _)| format!("<#{channel}>"))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let caption: String = str_of(message, "content")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(300)
+        .collect();
+    let text = format!(
+        "**Member:** <@{user}> · `{}`\n**Channels:** {}\n**Messages removed:** {}\n**Result:** {}\n**Message:** {}",
+        str_of(&message["author"], "username"),
+        channels.join(" "),
+        copies.len(),
+        if timed_out {
+            "timed out for 1 day"
+        } else {
+            "NOT timed out: check my permissions and role position"
+        },
+        ui::escape(&caption)
+    );
+    logs::moderation(app, guild, "Message spammed across channels", &text).await;
 }
 
 /// The slow checks (an address asked to Solana and DexScreener, pictures
@@ -734,6 +858,40 @@ mod tests {
         assert!(!is_insider_pitch(
             "the dev is an insider, I aped in early and now I'm down 50%"
         ));
+    }
+
+    #[test]
+    fn crosspost_detection() {
+        let now = Instant::now();
+        let text =
+            crosspost_key("Hi im new im trying to start trading someone will help ?if yes dm me")
+                .unwrap();
+        let post = |channel: &str, id: &str, text| Posted {
+            at: now,
+            channel: channel.into(),
+            id: id.into(),
+            text,
+        };
+        let key = || ("g-test".to_owned(), "u-test".to_owned());
+        assert!(record_post(key(), post("c1", "1", text), now).is_none());
+        // The same channel twice is not spam across channels.
+        assert!(record_post(key(), post("c1", "2", text), now).is_none());
+        let other = crosspost_key("a different message, long enough to count").unwrap();
+        assert!(record_post(key(), post("c2", "3", other), now).is_none());
+        assert!(record_post(key(), post("c2", "4", text), now).is_none());
+        let copies = record_post(key(), post("c3", "5", text), now).unwrap();
+        assert_eq!(copies.len(), 4);
+        assert!(crosspost_key("gm gm").is_none());
+        // Old copies no longer count.
+        let later = now + CROSSPOST_WINDOW + Duration::from_secs(1);
+        let fresh = |channel: &str, id: &str| Posted {
+            at: later,
+            channel: channel.into(),
+            id: id.into(),
+            text: other,
+        };
+        assert!(record_post(key(), fresh("c3", "6"), later).is_none());
+        assert!(record_post(key(), fresh("c4", "7"), later).is_none());
     }
 
     #[test]

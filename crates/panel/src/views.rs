@@ -1464,7 +1464,7 @@ fn guild_fields(
                 h2 { "Anti-scam" }
                 p.muted { "Automatic checks on every message. Bot admins and members who can manage messages, kick or manage the server are never affected." }
                 (switch("invites", "Block Discord invites", "Even disguised ones (line breaks, look-alike dots, invisible characters). The message is deleted and its author kicked (1 hour timeout if the kick fails).", rules.invites))
-                (switch("insider", "Block the \"insider\" scam pitch", "The recurring \"new to crypto? join an insider, text me\" message, even reworded. Deleted, author banned.", rules.insider))
+                (switch("insider", "Block the \"insider\" scam pitch", "The recurring \"new to crypto? join an insider, text me\" message, even reworded. Deleted, author banned. Also: the same message posted in 3 channels within 15 minutes is removed everywhere and its author timed out for a day.", rules.insider))
                 (switch("images", "Check pictures with AI", "Recruiting ads such as \"I make 10 people rich, DM me on Telegram\" are deleted and their author banned. A ban needs both a promise of gains and an invitation to get in touch, written in the picture.", rules.images))
                 @if rules.images && !has_secret(bot, "GEMINI_API_KEY") {
                     (missing_secret("Checking pictures", &format!("GEMINI_API_KEY_{}", bot.def.slug.to_uppercase().replace('-', "_"))))

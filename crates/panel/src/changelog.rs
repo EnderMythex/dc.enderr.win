@@ -11,6 +11,14 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-10-crosspost",
+        date: "2026-12-10",
+        title: "Anti-scam: the same message spammed in several channels",
+        items: &[
+            "With \"Block the insider scam pitch\" on, a member who posts the same message (20 characters or more) in 3 channels within 15 minutes has every copy removed and is timed out for a day. It shows in the moderation log.",
+        ],
+    },
+    Entry {
         id: "2026-12-10-keyword-dm",
         date: "2026-12-10",
         title: "Anti-scam: trading \"mentors\" asking for a word in DM",
