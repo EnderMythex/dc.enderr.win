@@ -11,6 +11,14 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-10-keyword-dm",
+        date: "2026-12-10",
+        title: "Anti-scam: trading \"mentors\" asking for a word in DM",
+        items: &[
+            "Now caught (deleted, author banned): \"tired of figuring everything out alone… send me an inbox with the word READY… becoming a more informed trader\".",
+        ],
+    },
+    Entry {
         id: "2026-12-08-trading-team",
         date: "2026-12-08",
         title: "Anti-scam: \"trading team\" recruiting",
