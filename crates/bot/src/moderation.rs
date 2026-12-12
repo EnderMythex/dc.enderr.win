@@ -791,16 +791,20 @@ pub fn blocked_link(content: &str, allowed: &[String]) -> Option<String> {
 /// Top-level domains of the links posted without `https://` (`axiom.trade/@x`,
 /// `t.me/x`, `pump.fun`). A known list, so that `main.rs`, `v1.2.3` or
 /// `lol.ok` are not links.
-const BARE_TLDS: [&str; 52] = [
+const BARE_TLDS: [&str; 64] = [
     "com", "net", "org", "io", "gg", "me", "fun", "trade", "xyz", "co", "app", "dev", "ly", "cc",
     "win", "live", "site", "online", "link", "info", "finance", "exchange", "ai", "tv", "sh", "fi",
     "cash", "money", "pro", "club", "top", "vip", "bet", "pw", "ru", "fr", "uk", "de", "us", "be",
-    "ch", "ca", "tk", "ml", "ga", "cf", "gq", "biz", "click", "store", "shop", "su",
+    "ch", "ca", "tk", "ml", "ga", "cf", "gq", "biz", "click", "store", "shop", "su", "si", "to",
+    "ws", "cx", "eu", "nl", "es", "it", "lol", "bot", "bio", "lat",
 ];
 
-/// `axiom.trade/@ender0x`, `t.me/scam`, `pump.fun`: a link without scheme.
+/// `axiom.trade/@ender0x`, `t.me/scam`, `pump.fun`, `tradyn.si/r/x`: a link
+/// without scheme. With a path after the domain (`name.tld/...`) any
+/// top-level domain counts; a bare `name.tld` only counts for a known one.
 fn is_bare_link(word: &str) -> bool {
     let host = word.split(['/', '?', '#']).next().unwrap_or("");
+    let has_path = word.len() > host.len() + 1;
     let host = host.split(':').next().unwrap_or("");
     let labels: Vec<&str> = host.split('.').collect();
     labels.len() >= 2
@@ -811,7 +815,12 @@ fn is_bare_link(word: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
-        && labels.last().is_some_and(|tld| BARE_TLDS.contains(tld))
+        && labels.last().is_some_and(|tld| {
+            BARE_TLDS.contains(tld)
+                || (has_path
+                    && (2..=12).contains(&tld.len())
+                    && tld.bytes().all(|b| b.is_ascii_lowercase()))
+        })
 }
 
 /// May members give themselves this role (role panel)? Never a role with
@@ -1072,6 +1081,15 @@ mod tests {
             blocked_link("check pump.fun.", &none).as_deref(),
             Some("pump.fun")
         );
+        assert_eq!(
+            blocked_link("🔗 tradyn.si/r/yqns (50% cashback)", &none).as_deref(),
+            Some("tradyn.si")
+        );
+        assert_eq!(
+            blocked_link("go to scam.example/ref/abc", &none).as_deref(),
+            Some("scam.example")
+        );
+        assert_eq!(blocked_link("see src/main.rs, and/or 1.5/2", &none), None);
         let x = vec!["x.com".to_owned()];
         assert_eq!(blocked_link("look x.com/user/status/1", &x), None);
     }

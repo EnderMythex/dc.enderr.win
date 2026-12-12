@@ -230,12 +230,28 @@ const FAMILIES: [&[&str]; 7] = [
     ],
 ];
 
-static FAMILY_PATTERNS: LazyLock<Vec<Vec<Regex>>> = LazyLock::new(|| {
-    FAMILIES
+/// Families that only count when the message also carries a link, with or
+/// without `https://` (`tradyn.si/r/yqns`).
+const LINK_FAMILIES: [&[&str]; 1] = [
+    // "I found an automated scalping bot... it trades day and night from its
+    // own wallet. tradyn.si/r/yqns (50% cashback)".
+    &[
+        r"\b(?:trading|scalping|scalp|sniper|sniping|snipe|copy\s*trad\w*|arbitrage|auto\s*trad\w*|grid|mev|signal)\s+bots?\b|\bbots?\s+(?:de\s+|d'|of\s+)?(?:scalping|scalp|trading|trade|sniping|snipe|arbitrage|copy\s*trad\w*)\b|\bbots?\s+(?:qui\s+)?trades?\b|\bbots?\s+(?:automatise|automatique|automated|auto)\b|\b(?:automated|automatic|auto)\s+(?:\w+\s+)?bots?\b",
+        r"\bcashback\b|\breferral\b|\bref\s+(?:link|code)\b|\bparrain\w*\b|\bcode\s+promo\b|\bjour\s+et\s+nuit\b|\bnuit\s+et\s+jour\b|\bday\s+and\s+night\b|\b24\s*7\b|\b24\s*h\s*24\b|\bpassive\s+income\b|\brevenus?\s+passifs?\b|\bwhile\s+you\s+sleep\b|\bpendant\s+que\s+(?:tu\s+dors|vous\s+dormez)\b|\b(?:son|its)\s+(?:propre\s+)?(?:own\s+)?wallet\b",
+        r"\bj'ai\s+(?:\w+\s+)?(?:trouve|teste|essaye|utilise|decouvert)\b|\bi\s+(?:just\s+)?(?:found|tried|tested|discovered|use)\b|\bi'?ve\s+been\s+using\b|\bi\s+(?:have|ve)\s+(?:found|tried|tested)\b|\bhesite[zr]?\s+pas\b|\bfeel\s+free\b|\b(?:des|any)\s+questions?\b|\bavant\s+de\s+(?:le\s+)?partager\b|\bbefore\s+sharing\b",
+    ],
+];
+
+fn compile(families: &[&[&str]]) -> Vec<Vec<Regex>> {
+    families
         .iter()
         .map(|family| family.iter().map(|p| Regex::new(p).unwrap()).collect())
         .collect()
-});
+}
+
+static FAMILY_PATTERNS: LazyLock<Vec<Vec<Regex>>> = LazyLock::new(|| compile(&FAMILIES));
+static LINK_FAMILY_PATTERNS: LazyLock<Vec<Vec<Regex>>> =
+    LazyLock::new(|| compile(&LINK_FAMILIES));
 
 /// Channels the same text must reach to count as spam across channels.
 const CROSSPOST_CHANNELS: usize = 3;
@@ -315,6 +331,17 @@ pub fn is_insider_pitch(content: &str) -> bool {
     if FAMILY_PATTERNS
         .iter()
         .any(|family| family.iter().all(|pattern| pattern.is_match(&text)))
+    {
+        return true;
+    }
+    if LINK_FAMILY_PATTERNS
+        .iter()
+        .any(|family| family.iter().all(|pattern| pattern.is_match(&text)))
+        && crate::moderation::blocked_link(
+            &content.nfkc().filter(|c| !is_invisible(*c)).collect::<String>(),
+            &[],
+        )
+        .is_some()
     {
         return true;
     }
@@ -934,6 +961,12 @@ mod tests {
              step towards becoming a more informed trader starts with learning. Let’s get to work! 🤝🔥",
             "I'm building a team of traders, we follow memecoins live and review our trades every week. Want in? \
              DM me",
+            "J’ai trouvé un bot de scalping automatisé que j’ai essayé avant de partager. Vous choisissez un coin, \
+             une des 3 stratégies proposées sur le site. Le bot trade jour et nuit depuis son propre wallet et \
+             s’arrête dès que vous le décidez.\n🔗 tradyn.si/r/yqns (50% cashback)\nSi vous avez des questions \
+             hésitez pas.",
+            "I found an automated trading bot that trades 24/7 from its own wallet, I tried it before sharing: \
+             https://scam.example/r/abc feel free to ask",
         ] {
             assert!(is_insider_pitch(scam), "{scam}");
         }
@@ -955,6 +988,10 @@ mod tests {
             "on monte une équipe pour le tournoi minecraft, envoie-moi un message si tu veux jouer",
             "je cherche une équipe pour apprendre le trading, quelqu'un a des conseils ?",
             "join the team voice channel for the trading talk tonight, no need to dm me",
+            "J’ai trouvé un bot de scalping qui trade jour et nuit, quelqu'un l'a testé ? des questions avant \
+             que je le lance",
+            "anyone tried the sniper bot on axiom.trade? it runs 24/7 apparently",
+            "j'ai testé le trading bot de axiom.trade, il a perdu la moitié de mon wallet, évitez",
         ] {
             assert!(!is_insider_pitch(fine), "{fine}");
         }
