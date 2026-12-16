@@ -306,16 +306,22 @@ pub fn sections(state: &Value, guild_id: &str) -> Result<(Map<String, Value>, St
         "" => "Misty SMP",
         custom => custom,
     };
-    out.insert(
-        "minecraft".into(),
-        json!({
-            "enabled": flag(smp, "enabled", false),
-            "address": text(smp, "address"),
+    let address = text(smp, "address");
+    let servers = if address.is_empty() {
+        json!([])
+    } else {
+        json!([{
+            "kind": "minecraft",
+            "address": address,
             "name": name,
             "description": text(smp, "description"),
             "show_players": flag(smp, "show_players", true),
             "channel": id(&smp["channel"]),
-        }),
+        }])
+    };
+    out.insert(
+        "games".into(),
+        json!({ "enabled": flag(smp, "enabled", false), "servers": servers }),
     );
 
     Ok((out, source))
@@ -371,8 +377,8 @@ mod tests {
         assert_eq!(config.releases.look.color_or(0), 0x6F9CFF);
         assert_eq!(config.tickets.staff_roles, vec!["1474887049726267012"]);
         assert!(config.logs.enabled && config.logs.members && !config.logs.message_delete);
-        assert_eq!(config.minecraft.name, "Misty SMP");
-        assert_eq!(config.minecraft.address, "play.misty.fr");
+        assert_eq!(config.games.servers[0].name, "Misty SMP");
+        assert_eq!(config.games.servers[0].address, "play.misty.fr");
     }
 
     #[test]

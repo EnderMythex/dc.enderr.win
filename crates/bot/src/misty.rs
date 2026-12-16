@@ -1,8 +1,13 @@
-//! Commands of the `misty` pack (ported from the Misty bot): `/status`,
-//! `/release`, `/download` and `/smp`, answered privately, and the Refresh
-//! buttons of the status and Minecraft panels.
+//! Commands of the integrations (ported from the Misty bot, now on every
+//! bot): `/status`, `/release`, `/download` and `/server`, answered
+//! privately, and the Refresh buttons of the status and game server panels.
 
-use crate::{ghfeed, github, interactions::Ctx, minecraft, ui::Msg, uptime};
+use crate::{
+    gameserver, ghfeed, github,
+    interactions::{Ctx, Options},
+    ui::Msg,
+    uptime,
+};
 
 pub const PACK: &str = dc_core::commands::MISTY;
 
@@ -36,7 +41,7 @@ pub fn move_to_new_site(bot_dir: &std::path::Path) {
     }
 }
 
-pub async fn command(ctx: &Ctx, name: &str) {
+pub async fn command(ctx: &Ctx, name: &str, options: &Options) {
     ctx.defer(true).await;
     let config = ctx.config();
     let not_set = |what: &str| {
@@ -74,20 +79,29 @@ pub async fn command(ctx: &Ctx, name: &str) {
                 }
             }
         },
-        _ => {
-            let settings = &config.minecraft;
-            if settings.address.is_empty() || !settings.enabled {
-                not_set("The Minecraft server")
-            } else {
-                let status = ctx.app.pinger.status(&ctx.app.web, &settings.address).await;
-                minecraft::card(settings, &status)
+        _ => match gameserver::find(&config.games, options.str("name")) {
+            Some((index, server)) => {
+                let status = ctx.app.pinger.status(&ctx.app.web, server).await;
+                gameserver::card(server, index, &status)
             }
-        }
+            None if options.str("name").is_some() && config.games.active().next().is_some() => {
+                let names: Vec<String> = config
+                    .games
+                    .active()
+                    .map(|(_, server)| format!("`{}`", server.name.replace('`', "")))
+                    .collect();
+                Msg::warning(
+                    "Unknown server",
+                    &format!("No server with that name. Servers: {}.", names.join(", ")),
+                )
+            }
+            None => not_set("The game server"),
+        },
     };
     ctx.reply(msg).await;
 }
 
-/// Refresh button of a status or Minecraft card (a panel or a private
+/// Refresh button of a status or game server card (a panel or a private
 /// answer): the card is redrawn in place.
 pub async fn refresh(ctx: &Ctx) {
     ctx.defer_update().await;
@@ -96,12 +110,17 @@ pub async fn refresh(ctx: &Ctx) {
         let snapshot = uptime::measure(&ctx.app, &config, false).await;
         uptime::card(&ctx.app, &config, &snapshot)
     } else {
-        let status = ctx
-            .app
-            .pinger
-            .status(&ctx.app.web, &config.minecraft.address)
-            .await;
-        minecraft::card(&config.minecraft, &status)
+        let index = gameserver::refresh_index(ctx.custom_id()).unwrap_or(0);
+        match config.games.active().find(|(i, _)| *i == index) {
+            Some((_, server)) => {
+                let status = ctx.app.pinger.status(&ctx.app.web, server).await;
+                gameserver::card(server, index, &status)
+            }
+            None => Msg::warning(
+                "Server removed",
+                "This server is no longer set up on the dashboard.",
+            ),
+        }
     };
     ctx.reply(msg).await;
 }

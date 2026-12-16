@@ -1,0 +1,10 @@
+# Rust Server: every feature of the panel (moderation, levels, welcome,
+# verification, tickets, logs, anti-scam, AutoMod, game servers…), for a
+# Rust game community. Set up on the dashboard.
+
+name = "Rust Server"
+description = "The bot of a Rust game server: server status and players, moderation, levels, welcome, verification, tickets and logs."
+
+# Discord user ids allowed to manage this bot from the panel. Add them here,
+# or in the OWNERS_RUST variable on Coolify.
+owners = []

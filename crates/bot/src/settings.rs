@@ -927,8 +927,18 @@ pub async fn component(ctx: &Ctx) {
 // ---------------------------------------------------------------- help
 
 pub async fn help(ctx: &Ctx) {
+    let config = ctx.config();
     let mut everyone =
         "`/rank` · your level and XP\n`/leaderboard` · the most active members".to_owned();
+    if config.games.active().next().is_some() {
+        everyone.push_str("\n`/server` · game server: address, players and status");
+    }
+    if !config.status.sites.is_empty() {
+        everyone.push_str("\n`/status` · websites and latest version");
+    }
+    if crate::ghfeed::release_repo(&config.releases).is_some() {
+        everyone.push_str("\n`/release` `/download` · latest version and its links");
+    }
     if ctx
         .app
         .packs
@@ -947,6 +957,7 @@ pub async fn help(ctx: &Ctx) {
             "**Announcements**\n`/announce` · title, text, picture, mention\n`/maintenance start` `/maintenance end`",
             "**Members**\n`/stats` · arrivals today and this month\n`/missing-role` · members without a role",
             "**Giveaways**\n`/giveaway start` · prize, duration, winners\n`/giveaway end` `/giveaway reroll` `/giveaway cancel` `/giveaway list`",
+            "**Staff tasks**\n`/todo add|claim|finish|list`",
             "**Configuration**\n`/settings view` · the settings panel\n`/settings welcome|rules|tickets|xp|logs`\n`/ownerbot add|remove|list` · bot admins",
         ];
         for section in sections {

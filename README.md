@@ -81,11 +81,11 @@ with their Discord account — and the bot itself. 100 % Rust monorepo.
 | Twitch alerts | — | Twitch: streamers, channel, role (needs `TWITCH_CLIENT_ID_<SLUG>` and `TWITCH_CLIENT_SECRET_<SLUG>`) |
 | Safety reminders | — | Safety reminders: French and English channels, interval |
 | Members | `/stats` `/missing-role` | — |
-| Release announcements | `/release` `/download` (misty pack) | Releases: repository, channel, role, pre-releases, download and website links; up to 10 more repositories, each with its own channel, role, pre-releases and download link |
+| Release announcements | `/release` `/download` | Releases: repository, channel, role, pre-releases, download and website links; up to 10 more repositories, each with its own channel, role, pre-releases and download link |
 | GitHub activity | — | GitHub activity: repositories, channel, commits / pull requests / issues / stars / forks / tags |
-| Status panel | `/status` (misty pack) | Status panel: websites (up, slow, down, with history), version, downloads, players, stars |
-| Minecraft server | `/smp` (misty pack) | Minecraft server: address (SRV records followed), name, description, players, panel channel |
-| Staff tasks | `/todo add`, `claim`, `unclaim`, `finish`, `remove`, `list` (misty pack) | Panel channel, staff roles, title, text, last finished tasks, look. Each task has a Claim button on its right, then Finish once claimed; an Add a task button opens a form |
+| Status panel | `/status` | Status panel: websites (up, slow, down, with history), version, downloads, players, stars |
+| Game servers | `/server [name]` | Game servers: up to 10 Minecraft (Java, SRV records followed) or Rust (Steam query port) servers, each with its address, name, description, players and panel channel |
+| Staff tasks | `/todo add`, `claim`, `unclaim`, `finish`, `remove`, `list` | Panel channel, staff roles, title, text, last finished tasks, look. Each task has a Claim button on its right, then Finish once claimed; an Add a task button opens a form |
 | Settings panel | `/settings view`: image of the configuration, a menu per module, buttons and pickers to change it; `/help` | Everything |
 
 **Who is an admin?** Moderation and settings commands are reserved to: the
@@ -155,9 +155,11 @@ role panel, Twitch, reminders) are in `bots/scanline/import/scanline-settings.js
 import it in the server's *Backup* section. Panels posted by the former bot
 (Verify and role buttons) keep working.
 
-The `misty` pack (bot Mistly Bot, folder `bots/misty`, formerly Misty Bot) adds `/status`, `/release`, `/download` and
-`/smp`. Releases, GitHub activity, the status panel and the Minecraft server
-are sections every bot has; GitHub needs no token, but `GITHUB_TOKEN_<SLUG>`
+Every bot has every section and command: `/status`, `/release`, `/download`,
+`/server` and `/todo` too (they used to be in the `misty` pack, which now only
+moves Mistly's saved settings to its new website). Only the `scanline` pack
+adds commands, because they serve its own files (`/filters`, `/tools`,
+`/tuto-terminal`, `/wallet-tracker`). GitHub needs no token, but `GITHUB_TOKEN_<SLUG>`
 (a token without any permission) lets the bot check every minute instead of
 every 10 to 15. The former Misty bot's `data/state.json` can be imported as is
 in a server's *Backup* section: its sections are converted, with Misty's
@@ -228,7 +230,10 @@ into that volume at every start.
    | `DISCORD_TOKEN_SANG` | the Sang bot token (secret) |
    | `DISCORD_CLIENT_SECRET_SANG` | optional, for the Activity verification |
    | `OWNERS_SANG` | optional, extra owner ids, comma-separated |
-   | `DISCORD_TOKEN_ELYZIUM`, `DISCORD_CLIENT_SECRET_ELYZIUM`, `OWNERS_ELYZIUM` | the same for ElyZium Bot |
+   | `GEMINI_API_KEY_SANG` | optional, AI assistant and picture checks |
+   | `TWITCH_CLIENT_ID_SANG`, `TWITCH_CLIENT_SECRET_SANG` | optional, Twitch alerts |
+   | `GITHUB_TOKEN_SANG` | optional, GitHub token without any permission |
+   | the same 7 with `ELYZIUM`, `SCANLINE`, `MISTY`, `RUST` | ElyZium Bot, Scanline, Mistly Bot, Rust Server |
    | `LEGAL_NAME`, `LEGAL_ADDRESS`, `LEGAL_EMAIL` | publisher shown on the legal pages (`/legal`, `/privacy`, `/terms`) |
 
 3. **Domain**: on the `panel` service, `https://dc.enderr.win:8080` (8080 is

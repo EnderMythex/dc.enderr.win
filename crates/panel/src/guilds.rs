@@ -48,16 +48,14 @@ pub const MODULES: &[(&str, &str)] = &[
     ("releases", "Releases"),
     ("github", "GitHub activity"),
     ("status", "Status panel"),
-    ("minecraft", "Minecraft server"),
+    ("games", "Game servers"),
     ("todo", "Staff tasks"),
 ];
 
-/// Sections only bots with a given command pack have.
-pub fn module_pack(module: &str) -> Option<&'static str> {
-    match module {
-        "todo" => Some(dc_core::commands::MISTY),
-        _ => None,
-    }
+/// Sections only bots with a given command pack have. None today: every
+/// bot has every section.
+pub fn module_pack(_module: &str) -> Option<&'static str> {
+    None
 }
 
 fn module_label(module: &str) -> &str {
@@ -86,7 +84,7 @@ const TESTABLE: &[&str] = &[
     "releases",
     "github",
     "status",
-    "minecraft",
+    "games",
     "todo",
 ];
 
@@ -252,6 +250,12 @@ pub struct GuildForm {
     alert_role: Vec<String>,
     alert_pre: Vec<String>,
     alert_download: Vec<String>,
+    game_kind: Vec<String>,
+    game_address: Vec<String>,
+    game_name: Vec<String>,
+    game_channel: Vec<String>,
+    game_description: Vec<String>,
+    game_players: Vec<String>,
     domains: String,
     log_message_delete: Option<String>,
     log_message_edit: Option<String>,
@@ -534,14 +538,25 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
             config.status.repo = form.repo;
             config.status.players_url = form.players_url;
         }
-        "minecraft" => {
-            let minecraft = &mut config.minecraft;
-            minecraft.enabled = enabled;
-            minecraft.channel = optional(form.channel);
-            minecraft.address = form.address;
-            minecraft.name = form.name;
-            minecraft.description = form.description;
-            minecraft.show_players = form.show_players.is_some();
+        "games" => {
+            // One row per server; rows without an address are dropped by
+            // `sanitize`.
+            let cell = |list: &[String], index: usize| list.get(index).cloned().unwrap_or_default();
+            config.games.enabled = enabled;
+            config.games.servers = (0..form
+                .game_address
+                .len()
+                .min(dc_core::guild::MAX_GAME_SERVERS))
+                .map(|index| dc_core::guild::GameServer {
+                    kind: dc_core::guild::GameKind::from_id(&cell(&form.game_kind, index))
+                        .unwrap_or_default(),
+                    address: cell(&form.game_address, index),
+                    name: cell(&form.game_name, index),
+                    description: cell(&form.game_description, index),
+                    show_players: cell(&form.game_players, index) != "no",
+                    channel: optional(cell(&form.game_channel, index)),
+                })
+                .collect();
         }
         "todo" => {
             let todo = &mut config.todo;
@@ -694,6 +709,19 @@ fn merge_import(
     let mut merged = serde_json::to_value(current).map_err(|error| error.to_string())?;
     let mut imported = Vec::new();
     for (key, value) in sections {
+        // Files from before game servers: their Minecraft server.
+        if key == "minecraft" && value.is_object() {
+            let mut legacy = GuildConfig {
+                minecraft: serde_json::from_value(value).map_err(|error| {
+                    format!("The file has a value of the wrong type ({error}).")
+                })?,
+                ..GuildConfig::default()
+            };
+            legacy.sanitize();
+            merged["games"] = serde_json::to_value(&legacy.games).unwrap_or_default();
+            imported.push("games".to_owned());
+            continue;
+        }
         // Unknown keys are ignored rather than refused: newer files still load.
         if merged.get(&key).is_some() && value.is_object() {
             merged[&key] = value;
@@ -721,7 +749,7 @@ fn section_name(key: &str) -> String {
         "rules" => "Rules and verification",
         "github" => "GitHub activity",
         "status" => "Status panel",
-        "minecraft" => "Minecraft server",
+        "games" => "Game servers",
         "todo" => "Staff tasks",
         "assistant" => "AI assistant",
         "reminders" => "Safety reminders",
@@ -1291,14 +1319,14 @@ mod tests {
         let (config, sections) =
             merge_import_test(&GuildConfig::default(), &state.to_string()).unwrap();
         assert!(
-            sections.contains(&"releases".to_owned()) && sections.contains(&"minecraft".to_owned())
+            sections.contains(&"releases".to_owned()) && sections.contains(&"games".to_owned())
         );
         assert_eq!(
             config.releases.channel.as_deref(),
             Some("1474887049726267001")
         );
         assert_eq!(config.releases.repo, "Misty-MC/Misty");
-        assert_eq!(config.minecraft.address, "play.misty.fr");
+        assert_eq!(config.games.servers[0].address, "play.misty.fr");
     }
 
     #[test]
@@ -1327,16 +1355,38 @@ mod tests {
         );
         assert_eq!(config.status.sites.len(), 2);
         let config = saved(
-            "minecraft",
+            "games",
             GuildForm {
                 enabled: Some("on".into()),
-                address: "play.misty.fr".into(),
-                name: "".into(),
+                game_kind: vec!["minecraft".into(), "rust".into(), "minecraft".into()],
+                game_address: vec![
+                    "play.misty.fr".into(),
+                    "rust.example.com:28017".into(),
+                    "".into(),
+                ],
+                game_name: vec!["".into(), "Rust Main".into(), "".into()],
+                game_channel: vec![CHANNEL.into(), "".into(), "".into()],
+                game_description: vec!["".into(), "Wipe on Thursdays".into(), "".into()],
+                game_players: vec!["no".into(), "yes".into(), "yes".into()],
                 ..Default::default()
             },
         );
-        assert_eq!(config.minecraft.name, "Minecraft server");
-        assert!(!config.minecraft.show_players);
+        let servers = &config.games.servers;
+        assert!(config.games.enabled);
+        assert_eq!(servers.len(), 2);
+        assert_eq!(servers[0].name, "Minecraft server");
+        assert!(!servers[0].show_players);
+        assert_eq!(servers[0].channel.as_deref(), Some(CHANNEL));
+        assert_eq!(servers[1].kind, dc_core::guild::GameKind::Rust);
+        assert_eq!(servers[1].name, "Rust Main");
+
+        // A file exported before game servers.
+        let old =
+            serde_json::json!({ "minecraft": { "enabled": true, "address": "play.misty.fr" } });
+        let (config, sections) =
+            merge_import_test(&GuildConfig::default(), &old.to_string()).unwrap();
+        assert_eq!(sections, vec!["games"]);
+        assert_eq!(config.games.servers[0].address, "play.misty.fr");
     }
 
     #[test]

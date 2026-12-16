@@ -61,8 +61,9 @@ fn user_and_reason(what: &str) -> Vec<Value> {
 /// Pack of the Scanline bot (`packs = ["scanline"]` in `bot.toml`).
 pub const SCANLINE: &str = "scanline";
 
-/// Pack of the Misty bot: release, download, status, Minecraft and staff
-/// task commands.
+/// Pack of the Mistly bot. Its commands (release, download, status, game
+/// servers, staff tasks) are now on every bot; the pack only keeps the
+/// move of its settings to the new website.
 pub const MISTY: &str = "misty";
 
 /// Commands every member can use; the others are for bot admins.
@@ -70,7 +71,7 @@ pub const PUBLIC: &[&str] = &[
     "status",
     "release",
     "download",
-    "smp",
+    "server",
     "rank",
     "leaderboard",
     "help",
@@ -83,18 +84,16 @@ pub const PUBLIC: &[&str] = &[
 /// Every command of a bot: the common ones and those of its packs.
 pub fn for_bot(packs: &[String]) -> Vec<Value> {
     let mut commands = all();
+    commands.extend(integrations());
     if packs.iter().any(|pack| pack == SCANLINE) {
         commands.extend(scanline());
-    }
-    if packs.iter().any(|pack| pack == MISTY) {
-        commands.extend(misty());
     }
     commands
 }
 
-/// Commands of the `misty` pack (set up in the Releases, Status and
-/// Minecraft sections of the dashboard).
-pub fn misty() -> Vec<Value> {
+/// Commands of the integrations, on every bot (set up in the Releases,
+/// Status, Game servers and Staff tasks sections of the dashboard).
+pub fn integrations() -> Vec<Value> {
     vec![
         command(
             "status",
@@ -104,9 +103,18 @@ pub fn misty() -> Vec<Value> {
         command("release", "Latest version and what's new", vec![]),
         command("download", "Download links of the latest version", vec![]),
         command(
-            "smp",
-            "Minecraft server: address, players and status",
-            vec![],
+            "server",
+            "Game server: address, players and status",
+            vec![{
+                let mut name = option(
+                    STRING,
+                    "name",
+                    "Which server, when there are several (its name)",
+                    false,
+                );
+                name["max_length"] = json!(80);
+                name
+            }],
         ),
         command(
             "todo",

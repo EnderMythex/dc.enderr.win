@@ -11,6 +11,18 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-16-game-servers",
+        date: "2026-12-16",
+        title: "Game servers, same features on every bot, Rust Server bot",
+        items: &[
+            "\"Minecraft server\" becomes \"Game servers\": up to 10 servers per Discord server, Minecraft or Rust, each with its own panel channel. The Minecraft server already set up is kept as the first one, and its panel keeps working.",
+            "Rust servers are asked with the Steam query (players, map, ping): give the query port, e.g. 1.2.3.4:28017.",
+            "/smp becomes /server, with an optional name to pick a server: /server name:Rust.",
+            "Every bot now has every section and command: /status, /release, /download, /server and /todo, and the Staff tasks section, are no longer kept for Mistly Bot. Every bot accepts the same keys (AI, Twitch, GitHub).",
+            "New bot: Rust Server.",
+        ],
+    },
+    Entry {
         id: "2026-12-10-crosspost",
         date: "2026-12-10",
         title: "Anti-scam: the same message spammed in several channels",

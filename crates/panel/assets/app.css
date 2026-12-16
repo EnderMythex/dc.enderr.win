@@ -778,9 +778,16 @@ body.activity { display: grid; place-items: center; padding: 24px; }
 .captcha-sample { display: block; width: 100%; max-width: 460px; height: auto; border: 1px solid var(--border-strong); border-radius: 12px; }
 
 /* Release announcements: one row per extra repository. */
+.game-server { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px 14px; margin: 0 0 12px; }
+.game-server legend { padding: 0 6px; font-weight: 600; }
+.game-row { display: grid; grid-template-columns: 0.8fr 1.3fr 1.1fr 1.2fr 0.9fr; gap: 8px; }
+.game-row label, .game-description { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.game-description { margin-top: 8px; }
+.game-server .label-text { font-size: 12px; color: var(--muted); }
 .alert-row { display: grid; grid-template-columns: 1.3fr 1fr 1fr 0.9fr 1.3fr; gap: 8px; }
 .alert-row + .alert-row { margin-top: 8px; }
 @media (max-width: 760px) {
+  .game-row { grid-template-columns: 1fr 1fr; }
   .alert-row { grid-template-columns: 1fr 1fr; padding-bottom: 8px; border-bottom: 1px dashed var(--border); }
   .alert-row input[name="alert_repo"], .alert-row input[name="alert_download"] { grid-column: 1 / -1; }
 }

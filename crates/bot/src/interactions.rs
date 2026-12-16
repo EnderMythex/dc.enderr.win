@@ -326,13 +326,11 @@ async fn command(ctx: &Ctx) {
         {
             return scanline::command(ctx, name).await;
         }
-        "status" | "release" | "download" | "smp"
-            if ctx.app.packs.iter().any(|pack| pack == crate::misty::PACK) =>
-        {
-            return crate::misty::command(ctx, name).await;
+        "status" | "release" | "download" | "server" => {
+            return crate::misty::command(ctx, name, &options).await;
         }
         // The staff of the section can use it, not only the bot admins.
-        "todo" if ctx.app.packs.iter().any(|pack| pack == crate::misty::PACK) => {
+        "todo" => {
             return crate::todo::command(ctx, &options).await;
         }
         _ => {}
@@ -398,7 +396,7 @@ async fn component(ctx: &Ctx) {
     if id.starts_with(crate::todo::PREFIX) {
         return crate::todo::component(ctx).await;
     }
-    if id == crate::uptime::REFRESH || id == crate::minecraft::REFRESH {
+    if id == crate::uptime::REFRESH || crate::gameserver::refresh_index(id).is_some() {
         return crate::misty::refresh(ctx).await;
     }
     match id {

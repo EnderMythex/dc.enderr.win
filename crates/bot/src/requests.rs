@@ -182,35 +182,48 @@ async fn test(app: &App, guild_id: &str, module: &str, user_id: &str) -> Result<
             };
             (channel, marked(crate::ghfeed::sample(app, repo).await?))
         }
-        "status" | "minecraft" => {
-            let panel = if module == "status" {
-                crate::uptime::status_panel(app, guild_id, false).await
+        "status" | "games" => {
+            // (panel kind, panel) of the status panel or of each game server.
+            let mut wanted = Vec::new();
+            if module == "status" {
+                wanted.push((
+                    "status".to_owned(),
+                    crate::uptime::status_panel(app, guild_id, false).await,
+                ));
             } else {
-                crate::uptime::server_panel(app, guild_id).await
-            };
-            let Some((channel, msg)) = panel else {
-                return Err(
-                    "Turn it on, choose its channel (and the server address) and save first."
-                        .into(),
-                );
-            };
-            if let Ok(Some(old)) = db::get_panel(&app.db, guild_id, module).await {
-                let _ = app
-                    .api
-                    .delete_message(&old.channel_id, &old.message_id)
-                    .await;
-                let _ = db::delete_panel(&app.db, guild_id, module).await;
+                let servers: Vec<usize> = config.games.active().map(|(index, _)| index).collect();
+                for index in servers {
+                    wanted.push((
+                        crate::gameserver::panel_kind(index),
+                        crate::uptime::server_panel(app, guild_id, index).await,
+                    ));
+                }
             }
-            panels::sync_one(app, guild_id, module, Some((channel.clone(), msg))).await;
-            return match db::get_panel(&app.db, guild_id, module).await {
-                Ok(Some(_)) => Ok(format!(
-                    "Panel posted in {}.",
-                    channel_label(app, guild_id, &channel)
-                )),
-                _ => Err(format!(
-                    "The panel could not be posted in {}. Check that the bot can see the channel and send messages there.",
-                    channel_label(app, guild_id, &channel)
-                )),
+            let mut posted = Vec::new();
+            for (kind, panel) in wanted {
+                let Some((channel, msg)) = panel else {
+                    continue;
+                };
+                if let Ok(Some(old)) = db::get_panel(&app.db, guild_id, &kind).await {
+                    let _ = app
+                        .api
+                        .delete_message(&old.channel_id, &old.message_id)
+                        .await;
+                    let _ = db::delete_panel(&app.db, guild_id, &kind).await;
+                }
+                panels::sync_one(app, guild_id, &kind, Some((channel.clone(), msg))).await;
+                if !matches!(db::get_panel(&app.db, guild_id, &kind).await, Ok(Some(_))) {
+                    return Err(format!(
+                        "The panel could not be posted in {}. Check that the bot can see the channel and send messages there.",
+                        channel_label(app, guild_id, &channel)
+                    ));
+                }
+                posted.push(channel_label(app, guild_id, &channel));
+            }
+            return if posted.is_empty() {
+                Err("Turn it on, choose a channel (and the server address) and save first.".into())
+            } else {
+                Ok(format!("Panel posted in {}.", posted.join(", ")))
             };
         }
         "twitch" => {

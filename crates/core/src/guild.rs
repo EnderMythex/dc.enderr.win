@@ -59,7 +59,11 @@ pub struct GuildConfig {
     pub releases: Releases,
     pub github: GitHubFeed,
     pub status: StatusPanel,
+    /// Before game servers: a single Minecraft server. Read from old files
+    /// and moved into `games` by `sanitize`, never written again.
+    #[serde(skip_serializing)]
     pub minecraft: Minecraft,
+    pub games: Games,
     pub todo: Todo,
     pub automod: AutoMod,
 }
@@ -244,7 +248,104 @@ impl StatusPanel {
     }
 }
 
-/// A Minecraft Java server: `/smp` and a panel kept up to date.
+/// Most game servers a Discord server can show.
+pub const MAX_GAME_SERVERS: usize = 10;
+
+/// The game of a server, which says how its state is asked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GameKind {
+    /// Minecraft Java edition ("Server List Ping", SRV records).
+    #[default]
+    Minecraft,
+    /// Rust (Steam server query, A2S_INFO, over UDP).
+    Rust,
+}
+
+impl GameKind {
+    pub const ALL: [GameKind; 2] = [GameKind::Minecraft, GameKind::Rust];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Minecraft => "minecraft",
+            Self::Rust => "rust",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Minecraft => "Minecraft",
+            Self::Rust => "Rust",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.id() == id)
+    }
+
+    /// Port used when the address has none.
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Minecraft => 25565,
+            Self::Rust => 28015,
+        }
+    }
+}
+
+/// Game servers: `/server` and one panel per server, kept up to date.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Games {
+    pub enabled: bool,
+    pub servers: Vec<GameServer>,
+}
+
+impl Games {
+    /// The servers with an address, when the section is on.
+    pub fn active(&self) -> impl Iterator<Item = (usize, &GameServer)> {
+        self.servers
+            .iter()
+            .enumerate()
+            .filter(|(_, server)| self.enabled && !server.address.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameServer {
+    pub kind: GameKind,
+    /// `play.example.com` or `1.2.3.4:28015`. Minecraft follows SRV
+    /// records; Rust needs the query port when it is not the game port.
+    pub address: String,
+    pub name: String,
+    pub description: String,
+    /// Shows the names of the connected players (Minecraft only).
+    pub show_players: bool,
+    /// Channel of the panel (optional: `/server` works without it).
+    pub channel: Option<String>,
+}
+
+impl Default for GameServer {
+    fn default() -> Self {
+        Self {
+            kind: GameKind::Minecraft,
+            address: String::new(),
+            name: String::new(),
+            description: String::new(),
+            show_players: true,
+            channel: None,
+        }
+    }
+}
+
+impl GameServer {
+    /// "Minecraft server" when no name was given.
+    pub fn default_name(kind: GameKind) -> String {
+        format!("{} server", kind.label())
+    }
+}
+
+/// Former single Minecraft server (see `GuildConfig::minecraft`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Minecraft {
@@ -1168,22 +1269,40 @@ impl GuildConfig {
             String::new()
         };
 
-        let minecraft = &mut self.minecraft;
-        clean_id(&mut minecraft.channel);
-        minecraft.address = minecraft
-            .address
-            .trim()
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '_'))
-            .take(120)
-            .collect();
-        clean_text(&mut minecraft.name, MAX_TITLE, &defaults.minecraft.name);
-        minecraft.description = minecraft
-            .description
-            .trim()
-            .chars()
-            .take(MAX_TEXT)
-            .collect();
+        // Settings from before game servers: the Minecraft server becomes
+        // the first one.
+        let legacy = std::mem::take(&mut self.minecraft);
+        if self.games.servers.is_empty() && !legacy.address.trim().is_empty() {
+            self.games.enabled = legacy.enabled;
+            self.games.servers.push(GameServer {
+                kind: GameKind::Minecraft,
+                address: legacy.address,
+                name: legacy.name,
+                description: legacy.description,
+                show_players: legacy.show_players,
+                channel: legacy.channel,
+            });
+        }
+        self.games.servers.truncate(MAX_GAME_SERVERS);
+        for server in &mut self.games.servers {
+            clean_id(&mut server.channel);
+            server.address = server
+                .address
+                .trim()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '_'))
+                .take(120)
+                .collect();
+            clean_text(
+                &mut server.name,
+                MAX_TITLE,
+                &GameServer::default_name(server.kind),
+            );
+            server.description = server.description.trim().chars().take(MAX_TEXT).collect();
+        }
+        self.games
+            .servers
+            .retain(|server| !server.address.is_empty());
     }
 
     pub fn path(bot_dir: &Path, guild_id: &str) -> PathBuf {
@@ -1404,12 +1523,28 @@ mod tests {
         c.releases.repo = "https://github.com/Misty-MC/Misty".into();
         c.releases.download_url = "javascript:alert(1)".into();
         c.minecraft.address = " play.misty.fr:25565 <b> ".into();
+        c.minecraft.enabled = true;
         c.sanitize();
         assert_eq!(c.github.repos, vec!["Misty-MC/Misty"]);
         assert_eq!(c.github.events, vec!["push"]);
         assert_eq!(c.releases.repo, "Misty-MC/Misty");
         assert_eq!(c.releases.download_url, "");
-        assert_eq!(c.minecraft.address, "play.misty.fr:25565b");
+        assert_eq!(c.games.servers.len(), 1);
+        assert!(c.games.enabled);
+        assert_eq!(c.games.servers[0].address, "play.misty.fr:25565b");
+        assert_eq!(c.games.servers[0].name, "Minecraft server");
+        // Moved once: the old field is empty and not written any more.
+        assert!(c.minecraft.address.is_empty());
+        assert!(serde_json::to_value(&c).unwrap().get("minecraft").is_none());
+        c.games.servers.push(GameServer {
+            kind: GameKind::Rust,
+            address: "rust.example.com:28017".into(),
+            ..GameServer::default()
+        });
+        c.games.servers.push(GameServer::default());
+        c.sanitize();
+        assert_eq!(c.games.servers.len(), 2);
+        assert_eq!(c.games.servers[1].name, "Rust server");
         assert_eq!(c.status.repo_or(&c.releases), "Misty-MC/Misty");
 
         c.releases.alerts = vec![

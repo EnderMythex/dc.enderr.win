@@ -54,7 +54,7 @@ pub struct App {
     pub github: Arc<crate::github::GitHub>,
     /// What the GitHub feeds and the status panel already saw.
     pub watch: crate::watch::Store,
-    pub pinger: crate::minecraft::Pinger,
+    pub pinger: crate::gameserver::Pinger,
     /// Last answer of each website of the status panels.
     pub site_checks: crate::uptime::Checks,
     /// Link to this bot's page on the dashboard, when configured.

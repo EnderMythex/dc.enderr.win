@@ -4,81 +4,18 @@
 //! `_minecraft._tcp` SRV record is followed like the game does (resolved
 //! with DNS over HTTPS).
 
-use std::{
-    collections::HashMap,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use dc_core::{cards, guild::Minecraft};
 use serde_json::Value;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
 };
 
-use crate::ui::{self, Msg};
+use crate::gameserver::ServerStatus;
 
 const TIMEOUT: Duration = Duration::from_secs(3);
-/// Answers kept, so clicks do not hammer the server.
-const CACHE: Duration = Duration::from_secs(30);
-pub const REFRESH: &str = "smp:refresh";
-
-#[derive(Clone, Debug, Default)]
-pub struct ServerStatus {
-    pub online: bool,
-    pub players: u64,
-    pub max_players: u64,
-    /// A few names (servers only give a sample).
-    pub sample: Vec<String>,
-    pub version: String,
-    pub motd: Vec<String>,
-    pub favicon: Option<Vec<u8>>,
-    pub latency_ms: u64,
-}
-
-#[derive(Default)]
-pub struct Pinger {
-    cache: Mutex<HashMap<String, (Instant, ServerStatus)>>,
-}
-
-impl Pinger {
-    /// State of the server (offline when unreachable), cached 30 seconds.
-    pub async fn status(&self, http: &reqwest::Client, address: &str) -> ServerStatus {
-        let key = address.trim().to_lowercase();
-        if let Some((at, status)) = self.cache.lock().unwrap().get(&key)
-            && at.elapsed() < CACHE
-        {
-            return status.clone();
-        }
-        let status = match tokio::time::timeout(TIMEOUT * 2, query(http, &key)).await {
-            Ok(Ok(status)) => status,
-            Ok(Err(error)) => {
-                tracing::debug!("Minecraft server {key}: {error:#}");
-                ServerStatus::default()
-            }
-            Err(_) => ServerStatus::default(),
-        };
-        let mut cache = self.cache.lock().unwrap();
-        if cache.len() > 200 {
-            cache.clear();
-        }
-        cache.insert(key, (Instant::now(), status.clone()));
-        status
-    }
-}
-
-/// `host:port` (25565 by default).
-fn split(address: &str) -> (String, Option<u16>) {
-    match address.rsplit_once(':') {
-        Some((host, port)) if !host.contains(':') => match port.parse() {
-            Ok(port) => (host.to_owned(), Some(port)),
-            Err(_) => (address.to_owned(), None),
-        },
-        _ => (address.to_owned(), None),
-    }
-}
 
 /// SRV record `_minecraft._tcp.<host>` (DNS over HTTPS, Cloudflare).
 async fn srv(http: &reqwest::Client, host: &str) -> Option<(String, u16)> {
@@ -142,8 +79,8 @@ fn packet(id: i32, body: &[u8]) -> Vec<u8> {
     out
 }
 
-async fn query(http: &reqwest::Client, address: &str) -> Result<ServerStatus> {
-    let (host, port) = split(address);
+pub async fn query(http: &reqwest::Client, host: &str, port: Option<u16>) -> Result<ServerStatus> {
+    let host = host.to_owned();
     if host.is_empty() {
         bail!("no address");
     }
@@ -282,64 +219,8 @@ fn parse(json: &Value, latency_ms: u64) -> ServerStatus {
         motd,
         favicon,
         latency_ms,
+        map: String::new(),
     }
-}
-
-/// The server's card: image (state, players, version), address, players
-/// online, refresh button.
-pub fn card(settings: &Minecraft, status: &ServerStatus) -> Msg {
-    let mut numbers = Vec::new();
-    if status.online {
-        numbers.push((
-            "Players".to_owned(),
-            format!(
-                "{} / {}",
-                ui::number(status.players),
-                ui::number(status.max_players)
-            ),
-        ));
-        if !status.version.is_empty() {
-            numbers.push(("Version".to_owned(), status.version.clone()));
-        }
-        numbers.push(("Ping".to_owned(), format!("{} ms", status.latency_ms)));
-    }
-    let motd = if status.online {
-        status.motd.clone()
-    } else {
-        vec!["The server is not answering right now.".to_owned()]
-    };
-    let svg = cards::server(&cards::ServerCard {
-        label: "Minecraft server",
-        name: &settings.name,
-        address: &settings.address,
-        online: status.online,
-        motd: &motd,
-        icon: status.favicon.as_deref(),
-        numbers: &numbers,
-    });
-    let mut children = Vec::new();
-    if !settings.description.trim().is_empty() {
-        children.push(ui::text(ui::truncate(settings.description.trim(), 1500)));
-    }
-    let mut lines = vec![format!(
-        "**Address** `{}`",
-        settings.address.replace('`', "")
-    )];
-    if status.online && settings.show_players && !status.sample.is_empty() {
-        let names: Vec<String> = status.sample.iter().map(|n| ui::escape(n)).collect();
-        lines.push(format!("**Online** {}", names.join(", ")));
-    }
-    lines.push(format!("-# Checked <t:{}:R>", dc_core::now()));
-    children.push(ui::separator());
-    children.push(ui::text(lines.join("\n")));
-    children.push(ui::row(vec![ui::button(
-        ui::STYLE_SECONDARY,
-        "Refresh",
-        REFRESH,
-    )]));
-    let fallback = vec![ui::text(format!("## {}", ui::escape(&settings.name)))];
-    let color = if status.online { ui::GREEN } else { ui::RED };
-    Msg::with_image(color, "server.png", svg, children, fallback)
 }
 
 #[cfg(test)]
@@ -367,41 +248,19 @@ mod tests {
     }
 
     #[test]
-    fn addresses_varints_and_card() {
-        assert_eq!(split("play.misty.fr"), ("play.misty.fr".into(), None));
-        assert_eq!(split("1.2.3.4:25570"), ("1.2.3.4".into(), Some(25570)));
+    fn varints() {
         let mut v = Vec::new();
         varint(-1, &mut v);
         assert_eq!(v, [0xff, 0xff, 0xff, 0xff, 0x0f]);
         let mut v = Vec::new();
         varint(300, &mut v);
         assert_eq!(v, [0xac, 0x02]);
-
-        let settings = Minecraft {
-            address: "play.misty.fr".into(),
-            ..Minecraft::default()
-        };
-        let online = ServerStatus {
-            online: true,
-            players: 3,
-            max_players: 50,
-            sample: vec!["Ender_*".into()],
-            ..ServerStatus::default()
-        };
-        let text = card(&settings, &online).payload().to_string();
-        assert!(text.contains("play.misty.fr") && text.contains("Ender\\\\_\\\\*"));
-        let offline = card(&settings, &ServerStatus::default())
-            .payload()
-            .to_string();
-        assert!(offline.contains(REFRESH) && !offline.contains("**Online**"));
     }
 }
 
 /// Real network: `PREVIEW_DIR=… MC_ADDR=mc.hypixel.net cargo test -p dc-bot live_ -- --ignored`.
 #[cfg(test)]
 mod live {
-    use super::*;
-
     #[tokio::test]
     #[ignore]
     async fn live_minecraft_and_github() {
@@ -410,18 +269,23 @@ mod live {
         dc_core::render::set_background(dc_core::render::Background::from_bytes(&background, 30));
         let http = reqwest::Client::new();
         let address = std::env::var("MC_ADDR").unwrap();
-        let status = Pinger::default().status(&http, &address).await;
+        let settings = dc_core::guild::GameServer {
+            address,
+            name: "Misty SMP".into(),
+            ..Default::default()
+        };
+        let status = crate::gameserver::Pinger::default()
+            .status(&http, &settings)
+            .await;
+        let address = &settings.address;
         println!(
             "{address}: online={} {}/{} {:?} {} ms",
             status.online, status.players, status.max_players, status.version, status.latency_ms
         );
         assert!(status.online);
-        let settings = Minecraft {
-            address,
-            name: "Misty SMP".into(),
-            ..Minecraft::default()
-        };
-        let msg = card(&settings, &status).finish().await;
+        let msg = crate::gameserver::card(&settings, 0, &status)
+            .finish()
+            .await;
         std::fs::write(format!("{dir}/server.png"), &msg.files[0].1).unwrap();
 
         let gh = crate::github::GitHub::new(http, None);
