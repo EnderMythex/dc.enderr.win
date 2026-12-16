@@ -1734,7 +1734,7 @@ fn guild_fields(
                 }
                 p.hint {
                     "Minecraft: play.example.com or 1.2.3.4:25565, SRV records are followed; names of players online are a sample given by the server. "
-                    "Rust: the server's query port (server.queryport), e.g. 1.2.3.4:28017; 28015 when none is given. Rust gives the player count, not the names."
+                    "Rust: the address of client.connect, e.g. 1.2.3.4:28015 (28015 when no port is given); the bot also tries the two next ports, where the query port usually is. Rust gives the player count, not the names."
                 }
             }
         }

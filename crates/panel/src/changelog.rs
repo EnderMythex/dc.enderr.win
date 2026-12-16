@@ -11,6 +11,14 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-16-rust-query-port",
+        date: "2026-12-16",
+        title: "Game servers: Rust servers found on their query port",
+        items: &[
+            "A Rust server showed offline when its query port was not the port typed (or 28015). The bot now also asks the two next ports, where hosts usually put it.",
+        ],
+    },
+    Entry {
         id: "2026-12-16-game-servers",
         date: "2026-12-16",
         title: "Game servers, same features on every bot, Rust Server bot",
