@@ -1,7 +1,7 @@
 //! The status panel (ported from the Misty bot): websites up or down with
 //! their recent history, latest version, downloads, players and GitHub
-//! stars, in one message edited in place every few minutes. The Minecraft
-//! server panel is refreshed at the same pace.
+//! stars, in one message edited in place every few minutes. The game server
+//! panels are refreshed at the same pace.
 
 use std::{
     collections::HashMap,
@@ -16,7 +16,7 @@ use dc_core::{
 
 use crate::{
     app::App,
-    github, minecraft, panels,
+    gameserver, github, panels,
     ui::{self, Msg},
 };
 
@@ -186,24 +186,30 @@ pub async fn status_panel(app: &App, guild_id: &str, record: bool) -> Option<(St
     Some((channel, card(app, &config, &snapshot)))
 }
 
-/// The Minecraft panel, or `None` when it is not set up.
-pub async fn server_panel(app: &App, guild_id: &str) -> Option<(String, Msg)> {
+/// The panel of the n-th game server, or `None` when it has none.
+pub async fn server_panel(app: &App, guild_id: &str, index: usize) -> Option<(String, Msg)> {
     let config = app.config(guild_id);
-    let settings = &config.minecraft;
-    let channel = settings
-        .channel
-        .clone()
-        .filter(|_| settings.enabled && !settings.address.is_empty())?;
-    let status = app.pinger.status(&app.web, &settings.address).await;
-    Some((channel, minecraft::card(settings, &status)))
+    let (_, settings) = config.games.active().find(|(i, _)| *i == index)?;
+    let channel = settings.channel.clone()?;
+    let status = app.pinger.status(&app.web, settings).await;
+    Some((channel, gameserver::card(settings, index, &status)))
 }
 
-/// Posts or updates both panels of a server.
+/// Posts or updates the status panel and the game server panels (and
+/// takes down those of removed servers).
 pub async fn refresh(app: &App, guild_id: &str, record: bool) {
     let status = status_panel(app, guild_id, record).await;
     panels::sync_one(app, guild_id, "status", status).await;
-    let server = server_panel(app, guild_id).await;
-    panels::sync_one(app, guild_id, "minecraft", server).await;
+    let servers = app.config(guild_id).games.servers.len();
+    let panels = (0..dc_core::guild::MAX_GAME_SERVERS).map(|index| async move {
+        let wanted = if index < servers {
+            server_panel(app, guild_id, index).await
+        } else {
+            None
+        };
+        panels::sync_one(app, guild_id, &gameserver::panel_kind(index), wanted).await;
+    });
+    futures_util::future::join_all(panels).await;
 }
 
 /// "1,234 players · 0.3.7" (downloads when there is no player count),
@@ -269,7 +275,7 @@ pub async fn watch(app: Arc<App>) {
         let guilds: Vec<String> = app.guilds.lock().unwrap().keys().cloned().collect();
         for guild in guilds {
             let config = app.config(&guild);
-            if config.status.enabled || config.minecraft.enabled {
+            if config.status.enabled || config.games.enabled {
                 refresh(&app, &guild, true).await;
             }
         }

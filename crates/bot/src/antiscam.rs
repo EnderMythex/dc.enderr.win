@@ -250,8 +250,7 @@ fn compile(families: &[&[&str]]) -> Vec<Vec<Regex>> {
 }
 
 static FAMILY_PATTERNS: LazyLock<Vec<Vec<Regex>>> = LazyLock::new(|| compile(&FAMILIES));
-static LINK_FAMILY_PATTERNS: LazyLock<Vec<Vec<Regex>>> =
-    LazyLock::new(|| compile(&LINK_FAMILIES));
+static LINK_FAMILY_PATTERNS: LazyLock<Vec<Vec<Regex>>> = LazyLock::new(|| compile(&LINK_FAMILIES));
 
 /// Channels the same text must reach to count as spam across channels.
 const CROSSPOST_CHANNELS: usize = 3;
@@ -338,7 +337,10 @@ pub fn is_insider_pitch(content: &str) -> bool {
         .iter()
         .any(|family| family.iter().all(|pattern| pattern.is_match(&text)))
         && crate::moderation::blocked_link(
-            &content.nfkc().filter(|c| !is_invisible(*c)).collect::<String>(),
+            &content
+                .nfkc()
+                .filter(|c| !is_invisible(*c))
+                .collect::<String>(),
             &[],
         )
         .is_some()

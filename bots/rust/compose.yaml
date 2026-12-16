@@ -1,0 +1,24 @@
+# Container of the Rust Server bot. From the repository root:
+#   docker compose -f bots/rust/compose.yaml up -d --build
+name: dc-bot-rust
+
+services:
+  bot:
+    build:
+      context: ../..
+      target: bot
+    image: dc-bot:latest
+    container_name: dc-bot-rust
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      BOT_SLUG: rust
+      BOT_CONFIG_DIR: /config
+      DASHBOARD_URL: https://dc.enderr.win/bots/rust
+    labels:
+      # Required: the panel only controls containers carrying this label
+      # with the bot's slug as value.
+      win.enderr.dc.bot: rust
+    volumes:
+      # bot.toml, guilds/ (written by the panel) and data/ (the bot's database).
+      - ./:/config

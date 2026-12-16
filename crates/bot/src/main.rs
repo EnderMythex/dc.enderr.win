@@ -4,6 +4,7 @@
 //! is `bots/<slug>`: it holds `bot.toml`, the token in `.env`, the settings
 //! written by the dashboard and the bot's own data.
 
+mod a2s;
 mod announce;
 mod antiscam;
 mod api;
@@ -11,6 +12,7 @@ mod app;
 mod assistant;
 mod automod;
 mod db;
+mod gameserver;
 mod gemini;
 mod ghfeed;
 mod github;

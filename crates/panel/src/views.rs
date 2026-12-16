@@ -1571,9 +1571,7 @@ fn guild_fields(
                 (field("website", "Website", "Optional. Shown by /download and the status panel.", html! {
                     input #website type="url" name="website" value=(releases.website) maxlength="300" placeholder="https://";
                 }))
-                @if bot.def.packs.iter().any(|p| p == dc_core::commands::MISTY) {
-                    p.hint { "/release and /download show the latest version of this repository." }
-                }
+                p.hint { "/release and /download show the latest version of this repository." }
                 fieldset.checks {
                     legend { "More repositories" }
                     p.hint {
@@ -1671,20 +1669,73 @@ fn guild_fields(
                 p.hint { "The panel shows 7 tasks at most (a Discord limit); /todo list shows all of them." }
             }
         }
-        "minecraft" => {
-            let minecraft = &config.minecraft;
+        "games" => {
+            let games = &config.games;
+            let max = dc_core::guild::MAX_GAME_SERVERS;
+            // The saved servers, then one empty row to add another.
+            let rows = (games.servers.len() + 1).min(max);
             html! {
-                h2 { "Minecraft server" }
-                (switch("enabled", "Show the Minecraft server", "Its state, players, version and ping (Java edition). A panel stays up to date in the channel below, refreshed every 5 minutes.", minecraft.enabled))
-                (field("address", "Server address", "play.example.com or 1.2.3.4:25565; SRV records are followed.", html! {
-                    input #address type="text" name="address" value=(minecraft.address) maxlength="120" placeholder="play.example.com";
-                }))
-                (field("name", "Name", "", html! {
-                    input #name type="text" name="name" value=(minecraft.name) maxlength="80" required;
-                }))
-                (textarea("description", "Description", "Optional, shown under the picture.", &minecraft.description, 3, 1800))
-                (switch("show_players", "Show the names of the players online", "Servers only give a few of them.", minecraft.show_players))
-                (channel_select("channel", "Panel channel", "Optional: without it, only /smp shows the server.", text_channels(), &minecraft.channel))
+                h2 { "Game servers" }
+                (switch("enabled", "Show the game servers", "Their state, players and ping, with /server and a panel per server kept up to date (every 5 minutes) in its channel.", games.enabled))
+                p.hint {
+                    "Up to " (max) " servers, Minecraft (Java edition) or Rust. Fill the empty row to add one, empty an address to remove one. "
+                    "/server shows the first one, or the one named: /server name:Rust."
+                }
+                @for index in 0..rows {
+                    @let server = games.servers.get(index);
+                    @let kind = server.map(|s| s.kind).unwrap_or_default();
+                    fieldset.game-server {
+                        legend { @if let Some(server) = server { (server.name) } @else { "New server" } }
+                        div.game-row {
+                            label {
+                                span.label-text { "Game" }
+                                select name="game_kind" {
+                                    @for option in dc_core::guild::GameKind::ALL {
+                                        option value=(option.id()) selected[option == kind] { (option.label()) }
+                                    }
+                                }
+                            }
+                            label {
+                                span.label-text { "Address" }
+                                input type="text" name="game_address" maxlength="120" placeholder="play.example.com"
+                                    value=[server.map(|s| s.address.as_str())];
+                            }
+                            label {
+                                span.label-text { "Name" }
+                                input type="text" name="game_name" maxlength="80" placeholder="Default: the game's name"
+                                    value=[server.map(|s| s.name.as_str())];
+                            }
+                            label {
+                                span.label-text { "Panel channel" }
+                                select name="game_channel" {
+                                    option value="" { "— None: /server only —" }
+                                    @for channel in text_channels() {
+                                        option value=(channel.id) selected[server.and_then(|s| s.channel.as_deref()) == Some(channel.id.as_str())] {
+                                            "# " (channel.name)
+                                        }
+                                    }
+                                }
+                            }
+                            label {
+                                span.label-text { "Players online" }
+                                select name="game_players" {
+                                    option value="yes" selected[server.is_none_or(|s| s.show_players)] { "Show their names" }
+                                    option value="no" selected[server.is_some_and(|s| !s.show_players)] { "Count only" }
+                                }
+                            }
+                        }
+                        label.game-description {
+                            span.label-text { "Description" }
+                            textarea name="game_description" rows="2" maxlength="1800" placeholder="Optional, shown under the picture." {
+                                (server.map_or("", |s| s.description.as_str()))
+                            }
+                        }
+                    }
+                }
+                p.hint {
+                    "Minecraft: play.example.com or 1.2.3.4:25565, SRV records are followed; names of players online are a sample given by the server. "
+                    "Rust: the server's query port (server.queryport), e.g. 1.2.3.4:28017; 28015 when none is given. Rust gives the player count, not the names."
+                }
             }
         }
         "automod" => {
@@ -1987,13 +2038,13 @@ fn guild_preview(
                 "Posts the latest commit of the first repository as a sample.",
             )
         }
-        "status" | "minecraft" => {
+        "status" | "games" => {
             let blocks = html! {
                 p.dtext {
                     @if module == "status" {
                         "A picture with each website (green: up, amber: slow, red: down) and its last checks, then the latest version, downloads, players and stars."
                     } @else {
-                        "A picture with the server's icon, name, address, state, message of the day, players, version and ping, then the players online."
+                        "One message per server with a channel: a picture with its icon, name, address, state, players, version or map and ping, then the players online."
                     }
                 }
                 span.dbtn { "Refresh" }
@@ -2313,7 +2364,7 @@ fn section_on(config: &GuildConfig, id: &str) -> Option<bool> {
         "releases" => config.releases.enabled,
         "github" => config.github.enabled,
         "status" => config.status.enabled,
-        "minecraft" => config.minecraft.enabled,
+        "games" => config.games.enabled && !config.games.servers.is_empty(),
         "todo" => config.todo.enabled,
         _ => return None,
     })
@@ -2330,7 +2381,7 @@ const NAV_GROUPS: &[(&str, &[&str])] = &[
     ("Community", &["tickets", "todo", "assistant"]),
     (
         "Integrations",
-        &["twitch", "releases", "github", "status", "minecraft"],
+        &["twitch", "releases", "github", "status", "games"],
     ),
 ];
 
@@ -2369,7 +2420,7 @@ fn section_icon(id: &str) -> &'static str {
         "todo" => {
             r#"<path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9M11 12h9M11 18h9"/>"#
         }
-        "minecraft" => {
+        "games" => {
             r#"<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h3v3H8zM13 9h3v3h-3zM10 13h4v4h-4z"/>"#
         }
         _ => r#"<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>"#,
