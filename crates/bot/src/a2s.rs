@@ -1,8 +1,9 @@
 //! State of a Rust server with the Steam server query (`A2S_INFO`, over
 //! UDP): name, map, players, version and ping. Rust gives the real player
 //! counts in its keywords (`cp12,mp200`), since the plain fields stop at 255.
-//! The address is `host` or `host:port`; the port is the query port
-//! (`server.queryport`), 28015 when none is given.
+//! The address is `host` or `host:port`. The query port
+//! (`server.queryport`) is often not the game port: the ports right after
+//! the one given (28015 when none) are asked too, and the first answer wins.
 
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,25 @@ const HEADER: [u8; 4] = [0xff; 4];
 const INFO: &[u8] = b"TSource Engine Query\0";
 const CHALLENGE: u8 = 0x41;
 const ANSWER: u8 = 0x49;
+
+/// Ports asked for an address: the one given (else 28015) and the two after
+/// it, where hosts usually put the query port.
+pub fn candidate_ports(port: Option<u16>) -> Vec<u16> {
+    let first = port.unwrap_or(28015);
+    (0..3)
+        .filter_map(|offset| first.checked_add(offset))
+        .collect()
+}
+
+/// Asks every candidate port at once; the first one that answers wins.
+pub async fn query_any(host: &str, port: Option<u16>) -> Result<ServerStatus> {
+    let tries = candidate_ports(port)
+        .into_iter()
+        .map(|port| Box::pin(query(host, port)));
+    futures_util::future::select_ok(tries)
+        .await
+        .map(|(status, _)| status)
+}
 
 pub async fn query(host: &str, port: u16) -> Result<ServerStatus> {
     // Typed on the dashboard: never an address of the host's own network.
@@ -165,6 +185,13 @@ mod tests {
             None => out.push(0),
         }
         out
+    }
+
+    #[test]
+    fn ports_tried() {
+        assert_eq!(candidate_ports(None), vec![28015, 28016, 28017]);
+        assert_eq!(candidate_ports(Some(28025)), vec![28025, 28026, 28027]);
+        assert_eq!(candidate_ports(Some(65535)), vec![65535]);
     }
 
     #[test]

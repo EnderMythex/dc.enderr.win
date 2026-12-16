@@ -57,9 +57,7 @@ impl Pinger {
         let asked = async {
             match server.kind {
                 GameKind::Minecraft => crate::minecraft::query(http, &host, port).await,
-                GameKind::Rust => {
-                    crate::a2s::query(&host, port.unwrap_or(GameKind::Rust.default_port())).await
-                }
+                GameKind::Rust => crate::a2s::query_any(&host, port).await,
             }
         };
         let status = match tokio::time::timeout(TIMEOUT * 2, asked).await {
