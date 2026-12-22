@@ -206,15 +206,60 @@ pub async fn on_member_add(app: &App, guild_id: &str, member: &Value) {
     }
     if let Some(channel) = &welcome.channel {
         let msg = message(app, guild_id, &config, user, member).await;
-        if let Err(error) = app.api.send_message(channel, &msg).await {
-            tracing::warn!(guild = guild_id, %error, "sending the welcome message failed");
+        match app.api.send_message(channel, &msg).await {
+            Ok(sent) if welcome.thread => {
+                let name = thread_name(
+                    &welcome.thread_name,
+                    &crate::app::display_name(user, member),
+                    &app.guild(guild_id).name,
+                );
+                let path = format!(
+                    "/channels/{channel}/messages/{}/threads",
+                    str_of(&sent, "id")
+                );
+                let body = serde_json::json!({ "name": name, "auto_archive_duration": 1440 });
+                if let Err(error) = app.api.post(&path, &body).await {
+                    tracing::warn!(guild = guild_id, %error, "opening the welcome thread failed");
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(guild = guild_id, %error, "sending the welcome message failed")
+            }
         }
     }
+}
+
+/// Name of the thread opened on a welcome message (100 characters at most,
+/// a Discord limit).
+fn thread_name(template: &str, name: &str, server: &str) -> String {
+    let filled = template.replace("{name}", name).replace("{server}", server);
+    let filled = filled.trim();
+    let filled = if filled.is_empty() { name } else { filled };
+    filled.chars().take(100).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn welcome_thread_names() {
+        assert_eq!(
+            thread_name("Welcome {name}!", "Ender", "Mistly"),
+            "Welcome Ender!"
+        );
+        assert_eq!(
+            thread_name("{name} on {server}", "Ender", "Mistly"),
+            "Ender on Mistly"
+        );
+        assert_eq!(
+            thread_name("x".repeat(150).as_str(), "a", "b")
+                .chars()
+                .count(),
+            100
+        );
+    }
 
     #[test]
     fn welcome_dms() {

@@ -404,6 +404,7 @@ async fn component(ctx: &Ctx) {
         "verify:start" | "verify-start" | "verify-start:en" => verify::start(ctx).await,
         "verify:enter" => verify::ask_code(ctx).await,
         "ticket:open" | "ticket:topic" => tickets::open(ctx).await,
+        id if id.starts_with(tickets::HUMAN_PREFIX) => tickets::human(ctx).await,
         "ticket:claim" => tickets::claim(ctx).await,
         "ticket:close" => tickets::ask_close(ctx).await,
         "ticket:close:yes" => tickets::close(ctx).await,

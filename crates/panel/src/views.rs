@@ -1323,6 +1323,10 @@ fn guild_fields(
                 (role_checks("roles", "Roles given on arrival", "The bot's role must be above these roles.", &risks, &welcome.auto_roles, "give"))
                 (checks("channels", "Mention new members in these channels", "Optional, up to 10. The bot mentions each new member in every channel ticked here, then deletes the mention after a few seconds: the channels light up for them without leaving messages behind. Works even if the welcome message is off.", &channel_items, &welcome.ping_channels))
                 (number_input("ping_seconds", "Delete the mentions after (seconds)", "", welcome.ping_seconds, 1, 60))
+                (switch("thread", "Open a thread on each welcome message", "Members can greet the newcomer there without filling the channel. The bot needs the Create Public Threads permission in the welcome channel.", welcome.thread))
+                (field("thread_name", "Thread name", "Placeholders: {name} the member's name, {server} the server name.", html! {
+                    input #thread_name type="text" name="thread_name" value=(welcome.thread_name) maxlength="100";
+                }))
                 h2.section-title { "Private message" }
                 (switch("dm_enabled", "Send a private message to new members", "Members who do not accept DMs simply do not get it. Works even if the welcome message is off.", welcome.dm_enabled))
                 (textarea("dm_text", "Message", "Placeholders: {user}, {server}. Discord formatting works.", &welcome.dm_text, 5, 1800))
@@ -1405,6 +1409,7 @@ fn guild_fields(
                 }))
                 (textarea("text", "Panel text", "", &tickets.text, 4, 1800))
                 (textarea("topics", "Topics", "Optional, one per line (10 max). Members then pick a topic from a menu.", &tickets.topics.join("\n"), 4, 900))
+                (textarea("redirects", "Topics answered with a link", "Optional, up to 5, one per line: topic | https://link | message (optional). When the topic picked contains this word, the member first gets the link privately, with a Human assistance button to open the ticket anyway. Example: bug | https://mistly.cc/bugs. {url} in the message is replaced by the link.", &tickets.redirects.iter().map(|r| if r.text.is_empty() { format!("{} | {}", r.topic, r.url) } else { format!("{} | {} | {}", r.topic, r.url, r.text) }).collect::<Vec<_>>().join("\n"), 3, 1800))
                 (number_input("max_open", "Open tickets per member", "", tickets.max_open, 1, 5))
                 (look_fields(&tickets.look, true))
                 (switch("questions", "Ask questions before opening", "A form opens first; the answers are posted in the ticket. Topics with \"bug\" in their name ask for the steps, what happened, what was expected, whether it happens every time and a crash code; topics about an idea or a feature ask for the idea, why and how; the others ask for the request. In French when the topic is in French.", tickets.questions))
@@ -1736,6 +1741,21 @@ fn guild_fields(
                     "Minecraft: play.example.com or 1.2.3.4:25565, SRV records are followed; names of players online are a sample given by the server. "
                     "Rust: the address of client.connect, e.g. 1.2.3.4:28015 (28015 when no port is given); the bot also tries the two next ports, where the query port usually is. Rust gives the player count, not the names."
                 }
+            }
+        }
+        "forum" => {
+            let forum = &config.forum;
+            let forums: Vec<(&str, String)> = context
+                .channels
+                .iter()
+                .filter(|c| matches!(c.kind, 15 | 16))
+                .map(|c| (c.id.as_str(), format!("# {}", c.name)))
+                .collect();
+            html! {
+                h2 { "Forum replies" }
+                (switch("enabled", "Answer new forum posts", "The bot answers every new post of the forums below, a few seconds after it is created. It needs the Send Messages in Threads permission there.", forum.enabled))
+                (checks("channels", "Forums", "None ticked: every forum of the server.", &forums, &forum.channels))
+                (textarea("text", "Answer", "Placeholders: {user} mentions the author, {title} the post's title, {server} the server name. Discord formatting works.", &forum.message, 5, 1800))
             }
         }
         "automod" => {
@@ -2366,6 +2386,7 @@ fn section_on(config: &GuildConfig, id: &str) -> Option<bool> {
         "status" => config.status.enabled,
         "games" => config.games.enabled && !config.games.servers.is_empty(),
         "todo" => config.todo.enabled,
+        "forum" => config.forum.enabled,
         _ => return None,
     })
 }
@@ -2378,7 +2399,7 @@ const NAV_GROUPS: &[(&str, &[&str])] = &[
         &["welcome", "rules", "verification", "roles", "levels"],
     ),
     ("Protection", &["links", "security", "automod", "reminders"]),
-    ("Community", &["tickets", "todo", "assistant"]),
+    ("Community", &["tickets", "forum", "todo", "assistant"]),
     (
         "Integrations",
         &["twitch", "releases", "github", "status", "games"],
@@ -2417,6 +2438,7 @@ fn section_icon(id: &str) -> &'static str {
             r#"<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-6 3-11 6"/>"#
         }
         "status" => r#"<path d="M3 12h4l3-7 4 14 3-7h4"/>"#,
+        "forum" => r#"<path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5"/>"#,
         "todo" => {
             r#"<path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9M11 12h9M11 18h9"/>"#
         }

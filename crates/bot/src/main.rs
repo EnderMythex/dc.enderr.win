@@ -12,6 +12,7 @@ mod app;
 mod assistant;
 mod automod;
 mod db;
+mod forum;
 mod gameserver;
 mod gemini;
 mod ghfeed;
@@ -216,6 +217,7 @@ fn channel_info(channel: &Value) -> ChannelInfo {
     ChannelInfo {
         name: str_of(channel, "name").to_owned(),
         topic: str_of(channel, "topic").to_owned(),
+        kind: channel["type"].as_u64().unwrap_or(0),
     }
 }
 
@@ -319,6 +321,10 @@ async fn dispatch(app: &Arc<App>, kind: &str, d: Value) {
                 welcome::on_member_add(&app, &guild_id, &d).await;
                 logs::member_joined(&app, &guild_id, &d["user"]).await;
             });
+        }
+        "THREAD_CREATE" if d["newly_created"] == true => {
+            let app = app.clone();
+            tokio::spawn(async move { forum::on_thread_create(&app, &guild_id, &d).await });
         }
         "GUILD_MEMBER_REMOVE" => {
             if let Some(guild) = app.guilds.lock().unwrap().get_mut(&guild_id) {

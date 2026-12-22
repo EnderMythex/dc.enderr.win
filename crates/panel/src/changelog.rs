@@ -11,6 +11,16 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-22-forum-thread-redirect",
+        date: "2026-12-22",
+        title: "Forum replies, welcome threads, ticket topics answered with a link",
+        items: &[
+            "New section Forum replies: the bot answers every new post of the chosen forums (all of them by default) with your message.",
+            "Welcome: a thread can be opened on each welcome message, for members to greet the newcomer there.",
+            "Tickets: topics answered with a link, e.g. \"bug | https://mistly.cc/bugs\". Picking a bug topic first shows the bug page privately, with a Human assistance button that opens the ticket anyway.",
+        ],
+    },
+    Entry {
         id: "2026-12-16-rust-query-port",
         date: "2026-12-16",
         title: "Game servers: Rust servers found on their query port",

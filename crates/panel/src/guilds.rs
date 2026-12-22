@@ -50,6 +50,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("status", "Status panel"),
     ("games", "Game servers"),
     ("todo", "Staff tasks"),
+    ("forum", "Forum replies"),
 ];
 
 /// Sections only bots with a given command pack have. None today: every
@@ -250,6 +251,9 @@ pub struct GuildForm {
     alert_role: Vec<String>,
     alert_pre: Vec<String>,
     alert_download: Vec<String>,
+    thread: Option<String>,
+    thread_name: String,
+    redirects: String,
     game_kind: Vec<String>,
     game_address: Vec<String>,
     game_name: Vec<String>,
@@ -334,6 +338,8 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
             config.welcome.dm_text = form.dm_text;
             config.welcome.dm_text_en = form.dm_text_en;
             config.welcome.dm_safety = form.dm_safety.is_some();
+            config.welcome.thread = form.thread.is_some();
+            config.welcome.thread_name = form.thread_name;
             config.welcome.dm_links = lines(&form.dm_links)
                 .iter()
                 .filter_map(|line| dc_core::guild::parse_link_button(line))
@@ -366,6 +372,15 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
             config.tickets.topics = lines(&form.topics);
             config.tickets.max_open = number(&form.max_open, 1);
             config.tickets.questions = form.questions.is_some();
+            config.tickets.redirects = lines(&form.redirects)
+                .iter()
+                .filter_map(|line| dc_core::guild::parse_ticket_redirect(line))
+                .collect();
+        }
+        "forum" => {
+            config.forum.enabled = enabled;
+            config.forum.channels = form.channels;
+            config.forum.message = form.text;
         }
         "levels" => {
             let defaults = Xp::default();
@@ -751,6 +766,7 @@ fn section_name(key: &str) -> String {
         "status" => "Status panel",
         "games" => "Game servers",
         "todo" => "Staff tasks",
+        "forum" => "Forum replies",
         "assistant" => "AI assistant",
         "reminders" => "Safety reminders",
         other => return capitalized(other),
@@ -1305,6 +1321,44 @@ mod tests {
         let applied = apply_accepted(&current, &after, &keys).unwrap();
         assert_eq!(applied.twitch.logins, vec!["junkocry"]);
         assert!(!applied.twitch.enabled);
+    }
+
+    #[test]
+    fn forum_thread_and_redirect_forms() {
+        let config = saved(
+            "forum",
+            GuildForm {
+                enabled: Some("on".into()),
+                channels: vec![CHANNEL.into()],
+                text: "Thanks {user}!".into(),
+                ..Default::default()
+            },
+        );
+        assert!(config.forum.enabled);
+        assert_eq!(config.forum.channels, vec![CHANNEL]);
+        assert_eq!(config.forum.message, "Thanks {user}!");
+
+        let config = saved(
+            "welcome",
+            GuildForm {
+                thread: Some("on".into()),
+                thread_name: "Hi {name}".into(),
+                ..Default::default()
+            },
+        );
+        assert!(config.welcome.thread);
+        assert_eq!(config.welcome.thread_name, "Hi {name}");
+
+        let config = saved(
+            "tickets",
+            GuildForm {
+                title: "Support".into(),
+                redirects: "bug | https://mistly.cc/bugs\nbad line\nidea | http://x".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(config.tickets.redirects.len(), 1);
+        assert_eq!(config.tickets.redirects[0].url, "https://mistly.cc/bugs");
     }
 
     #[test]

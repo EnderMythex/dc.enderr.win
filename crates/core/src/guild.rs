@@ -65,6 +65,7 @@ pub struct GuildConfig {
     pub minecraft: Minecraft,
     pub games: Games,
     pub todo: Todo,
+    pub forum: ForumReply,
     pub automod: AutoMod,
 }
 
@@ -805,6 +806,11 @@ pub struct Welcome {
     /// channels. Empty: off. Works even when the welcome message is off.
     pub ping_channels: Vec<String>,
     pub ping_seconds: u32,
+    /// Opens a thread on each welcome message, for members to greet the
+    /// newcomer there.
+    pub thread: bool,
+    /// Name of that thread. Placeholders: `{name}`, `{server}`.
+    pub thread_name: String,
 }
 
 /// Most channels a new member can be mentioned in.
@@ -825,6 +831,8 @@ impl Default for Welcome {
             dm_text_en: String::new(),
             dm_safety: true,
             dm_links: Vec::new(),
+            thread: false,
+            thread_name: "Welcome {name}!".into(),
         }
     }
 }
@@ -926,7 +934,76 @@ pub struct Tickets {
     /// topic: a bug (steps, what happened, expected, every time, crash
     /// code), an idea (the idea, why, how) or a single question.
     pub questions: bool,
+    /// Topics answered with a link instead of a ticket (a bug report sent
+    /// to a bug tracker), with a button to open the ticket anyway.
+    pub redirects: Vec<TicketRedirect>,
 }
+
+/// Most topics answered with a link.
+pub const MAX_TICKET_REDIRECTS: usize = 5;
+
+/// A topic answered with a link: when the topic chosen contains `topic`
+/// (any case), the member gets `text` and a button to `url`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TicketRedirect {
+    pub topic: String,
+    pub url: String,
+    /// Empty: a default sentence with the link.
+    pub text: String,
+}
+
+impl Tickets {
+    /// The redirect for a topic, if one matches.
+    pub fn redirect_for(&self, topic: &str) -> Option<&TicketRedirect> {
+        let topic = topic.to_lowercase();
+        if topic.is_empty() {
+            return None;
+        }
+        self.redirects
+            .iter()
+            .find(|r| topic.contains(&r.topic.to_lowercase()))
+    }
+}
+
+/// `bug | https://example.com/bugs | Message` (the message is optional).
+pub fn parse_ticket_redirect(line: &str) -> Option<TicketRedirect> {
+    let mut parts = line.splitn(3, '|').map(str::trim);
+    let topic = parts.next()?;
+    let url = parts.next()?;
+    let text = parts.next().unwrap_or_default();
+    let url_ok =
+        url.starts_with("https://") && url.len() <= 512 && !url.contains(char::is_whitespace);
+    (!topic.is_empty() && url_ok).then(|| TicketRedirect {
+        topic: topic.chars().take(80).collect(),
+        url: url.to_owned(),
+        text: text.chars().take(1000).collect(),
+    })
+}
+
+/// An automatic answer under every new post of the chosen forum channels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForumReply {
+    pub enabled: bool,
+    /// Forum channels; empty: every forum of the server.
+    pub channels: Vec<String>,
+    /// Placeholders: `{user}` mentions the author, `{title}`, `{server}`.
+    pub message: String,
+}
+
+impl Default for ForumReply {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            channels: Vec::new(),
+            message: "Thanks {user} for your post! The team will look at it soon.".into(),
+        }
+    }
+}
+
+/// Most forum channels picked for the automatic answer.
+pub const MAX_FORUM_CHANNELS: usize = 25;
 
 impl Default for Tickets {
     fn default() -> Self {
@@ -943,6 +1020,7 @@ impl Default for Tickets {
             max_open: 1,
             look: Look::default(),
             questions: false,
+            redirects: Vec::new(),
         }
     }
 }
@@ -1082,6 +1160,19 @@ impl GuildConfig {
         clean_ids(&mut self.welcome.ping_channels);
         self.welcome.ping_channels.truncate(MAX_PING_CHANNELS);
         self.welcome.ping_seconds = self.welcome.ping_seconds.clamp(1, 60);
+        let defaults_welcome = Welcome::default();
+        clean_text(
+            &mut self.welcome.thread_name,
+            100,
+            &defaults_welcome.thread_name,
+        );
+        clean_ids(&mut self.forum.channels);
+        self.forum.channels.truncate(MAX_FORUM_CHANNELS);
+        clean_text(
+            &mut self.forum.message,
+            MAX_TEXT,
+            &ForumReply::default().message,
+        );
 
         clean_id(&mut self.rules.channel);
         clean_id(&mut self.rules.verified_role);
@@ -1119,6 +1210,14 @@ impl GuildConfig {
         clean_id(&mut self.tickets.category);
         clean_id(&mut self.tickets.log_channel);
         clean_ids(&mut self.tickets.staff_roles);
+        self.tickets.redirects = std::mem::take(&mut self.tickets.redirects)
+            .into_iter()
+            .filter_map(|r| {
+                let line = format!("{} | {} | {}", r.topic, r.url, r.text);
+                parse_ticket_redirect(&line)
+            })
+            .take(MAX_TICKET_REDIRECTS)
+            .collect();
         clean_text(&mut self.tickets.title, MAX_TITLE, &defaults.tickets.title);
         clean_text(&mut self.tickets.text, MAX_TEXT, &defaults.tickets.text);
         let topics = &mut self.tickets.topics;
@@ -1529,6 +1628,34 @@ mod tests {
         assert_eq!(c.github.events, vec!["push"]);
         assert_eq!(c.releases.repo, "Misty-MC/Misty");
         assert_eq!(c.releases.download_url, "");
+        c.tickets.redirects = vec![
+            TicketRedirect {
+                topic: "Bug".into(),
+                url: "https://mistly.cc/bugs".into(),
+                text: String::new(),
+            },
+            TicketRedirect {
+                topic: "x".into(),
+                url: "javascript:1".into(),
+                text: String::new(),
+            },
+        ];
+        c.welcome.thread_name = "  ".into();
+        c.sanitize();
+        assert_eq!(c.tickets.redirects.len(), 1);
+        assert_eq!(
+            c.tickets.redirect_for("Bug report").unwrap().url,
+            "https://mistly.cc/bugs"
+        );
+        assert!(c.tickets.redirect_for("Question").is_none());
+        assert!(c.tickets.redirect_for("").is_none());
+        assert_eq!(c.welcome.thread_name, "Welcome {name}!");
+        assert_eq!(
+            parse_ticket_redirect("bug | https://mistly.cc/bugs | Use the bug page")
+                .unwrap()
+                .text,
+            "Use the bug page"
+        );
         assert_eq!(c.games.servers.len(), 1);
         assert!(c.games.enabled);
         assert_eq!(c.games.servers[0].address, "play.misty.fr:25565b");

@@ -66,10 +66,11 @@ with their Discord account — and the bot itself. 100 % Rust monorepo.
 | Purge | `/purge amount [user] [contains] [bots] [links] [channel]`: deletes up to 1000 recent messages in bulk, pinned ones kept (older than 14 days: one by one, 100 max) | — |
 | Roles | `/role add\|remove`, `/role add-all\|remove-all` (every member, with confirmation) | Welcome: roles given on arrival |
 | Levels | `/rank` (image card) `/leaderboard` (image) `/xp add\|remove\|reset` | Levels: XP rates, announcements, role rewards |
-| Welcome | `/settings welcome`, `/settings preview` | Welcome: channel, message, image; mentions of new members in chosen channels, deleted after a few seconds |
+| Welcome | `/settings welcome`, `/settings preview` | Welcome: channel, message, image; mentions of new members in chosen channels, deleted after a few seconds; a thread opened on each welcome message |
 | Rules | `/settings rules` | Rules: channel, title, text (can be turned off to keep only the verification) |
 | Verification | `/settings rules` | Verification: Verify button under the rules or in a message of its own in another channel; mode (button, colors, captcha image, website link, Activity), captcha style (text or slide), verified role, role removed once verified |
-| Tickets | `/settings tickets` | Tickets: panel, category, staff, topics, transcripts |
+| Tickets | `/settings tickets` | Tickets: panel, category, staff, topics, transcripts; topics answered with a link first (a bug page), with a Human assistance button to open the ticket anyway |
+| Forum replies | — | Forum replies: an automatic answer under every new post of the chosen forums (all by default) |
 | Logs | `/settings logs` | Logs: deleted / edited messages, channels, members, moderation |
 | Announcements | `/announce` (form with title and text, picture, @everyone / @here / role) · `/maintenance start\|end` | — |
 | Giveaways | `/giveaway start\|end\|reroll\|cancel\|list`: Enter button with live count, optional required role, automatic draw, rerolls without previous winners | — |

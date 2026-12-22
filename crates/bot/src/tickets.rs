@@ -80,7 +80,11 @@ async fn may_open(ctx: &Ctx, config: &GuildConfig) -> bool {
     true
 }
 
-/// Click on "Open a ticket", or a topic picked in the menu.
+pub const HUMAN_PREFIX: &str = "ticket:human:";
+
+/// Click on "Open a ticket", or a topic picked in the menu. A topic with a
+/// link (a bug report) gets the link first, with a button to open the
+/// ticket anyway.
 pub async fn open(ctx: &Ctx) {
     let config = ctx.config();
     let index = ctx.data["values"][0]
@@ -90,11 +94,72 @@ pub async fn open(ctx: &Ctx) {
         .and_then(|index| config.tickets.topics.get(index))
         .cloned()
         .unwrap_or_default();
-    if !may_open(ctx, &config).await {
+    if config.tickets.enabled
+        && let (Some(index), Some(redirect)) = (index, config.tickets.redirect_for(&topic))
+    {
+        let msg = redirect_message(&config, &topic, index, redirect);
+        return ctx.reply(msg).await;
+    }
+    open_topic(ctx, &config, index, topic).await;
+}
+
+/// "Human assistance" under a topic's link: the ticket opens as usual.
+pub async fn human(ctx: &Ctx) {
+    let config = ctx.config();
+    let index = ctx
+        .custom_id()
+        .trim_start_matches(HUMAN_PREFIX)
+        .parse::<usize>()
+        .ok();
+    let topic = index
+        .and_then(|index| config.tickets.topics.get(index))
+        .cloned()
+        .unwrap_or_default();
+    open_topic(ctx, &config, index, topic).await;
+}
+
+/// The link of a topic, privately, with a button to still open a ticket.
+fn redirect_message(
+    config: &GuildConfig,
+    topic: &str,
+    index: usize,
+    redirect: &dc_core::guild::TicketRedirect,
+) -> Msg {
+    let lang = form_lang(config, topic);
+    let text = if redirect.text.trim().is_empty() {
+        lang.pick(
+            "Pour ce sujet, passe par cette page : {url}\nSi tu as besoin d'un membre de l'équipe, clique sur « Assistance humaine ».",
+            "For this topic, please use this page: {url}\nIf you need a team member, click “Human assistance”.",
+        )
+        .to_owned()
+    } else {
+        redirect.text.clone()
+    };
+    let text = text.replace("{url}", &redirect.url);
+    Msg::card(
+        config.tickets.look.color_or(ui::BLUE),
+        vec![
+            ui::text(format!("### {}", ui::escape(topic))),
+            ui::text(text),
+            ui::row(vec![
+                ui::link_button(lang.pick("Ouvrir la page", "Open the page"), &redirect.url),
+                ui::button(
+                    ui::STYLE_SECONDARY,
+                    lang.pick("Assistance humaine", "Human assistance"),
+                    &format!("{HUMAN_PREFIX}{index}"),
+                ),
+            ]),
+        ],
+    )
+    .ephemeral()
+}
+
+async fn open_topic(ctx: &Ctx, config: &GuildConfig, index: Option<usize>, topic: String) {
+    if !may_open(ctx, config).await {
         return;
     }
     if config.tickets.questions {
-        let lang = form_lang(&config, &topic);
+        let lang = form_lang(config, &topic);
         let questions = questions(lang, &topic);
         let fields: Vec<ui::Field> = questions
             .iter()
@@ -118,7 +183,7 @@ pub async fn open(ctx: &Ctx) {
         );
         return ctx.modal(ui::form_modal(&id, &title, &fields)).await;
     }
-    create(ctx, &config, &topic, None).await;
+    create(ctx, config, &topic, None).await;
 }
 
 /// The form of a ticket was sent.
