@@ -102,6 +102,8 @@ pub struct GuildInfo {
 pub struct ChannelInfo {
     pub name: String,
     pub topic: String,
+    /// Discord channel type (0 text, 15 forum, 16 media…).
+    pub kind: u64,
 }
 
 struct CachedConfig {
