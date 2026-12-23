@@ -85,7 +85,7 @@ with their Discord account — and the bot itself. 100 % Rust monorepo.
 | Release announcements | `/release` `/download` | Releases: repository, channel, role, pre-releases, download and website links; up to 10 more repositories, each with its own channel, role, pre-releases and download link |
 | GitHub activity | — | GitHub activity: repositories, channel, commits / pull requests / issues / stars / forks / tags |
 | Status panel | `/status` | Status panel: websites (up, slow, down, with history), version, downloads, players, stars |
-| Game servers | `/server [name]` | Game servers: up to 10 Minecraft (Java, SRV records followed) or Rust (Steam query port) servers, each with its address, name, description, players and panel channel |
+| Game servers | `/server [name]`, `/map [name]` (Rust) | Game servers: up to 10 Minecraft (Java, SRV records followed) or Rust (Steam query port) servers, each with its address, name, description, players and panel channel; Rust map read from the server (seed, size) or entered by hand, picture from RustMaps with `RUSTMAPS_API_KEY_<SLUG>` |
 | Staff tasks | `/todo add`, `claim`, `unclaim`, `finish`, `remove`, `list` | Panel channel, staff roles, title, text, last finished tasks, look. Each task has a Claim button on its right, then Finish once claimed; an Add a task button opens a form |
 | Settings panel | `/settings view`: image of the configuration, a menu per module, buttons and pickers to change it; `/help` | Everything |
 
@@ -234,7 +234,8 @@ into that volume at every start.
    | `GEMINI_API_KEY_SANG` | optional, AI assistant and picture checks |
    | `TWITCH_CLIENT_ID_SANG`, `TWITCH_CLIENT_SECRET_SANG` | optional, Twitch alerts |
    | `GITHUB_TOKEN_SANG` | optional, GitHub token without any permission |
-   | the same 7 with `ELYZIUM`, `SCANLINE`, `MISTY`, `RUST` | ElyZium Bot, Scanline, Mistly Bot, Rust Server |
+   | `RUSTMAPS_API_KEY_SANG` | optional, map pictures for `/map` (free key on rustmaps.com) |
+   | the same 8 with `ELYZIUM`, `SCANLINE`, `MISTY`, `RUST` | ElyZium Bot, Scanline, Mistly Bot, Rust Server |
    | `LEGAL_NAME`, `LEGAL_ADDRESS`, `LEGAL_EMAIL` | publisher shown on the legal pages (`/legal`, `/privacy`, `/terms`) |
 
 3. **Domain**: on the `panel` service, `https://dc.enderr.win:8080` (8080 is

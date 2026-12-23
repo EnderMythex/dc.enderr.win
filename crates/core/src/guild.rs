@@ -324,6 +324,48 @@ pub struct GameServer {
     pub show_players: bool,
     /// Channel of the panel (optional: `/server` works without it).
     pub channel: Option<String>,
+    /// Rust map for `/map`: empty (read from the server), `size seed`, a
+    /// RustMaps link or a picture link. See [`GameServer::map_source`].
+    pub map: String,
+}
+
+/// Where `/map` takes a Rust server's map from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MapSource {
+    /// Seed and size asked to the server.
+    Auto,
+    World {
+        size: u32,
+        seed: u32,
+    },
+    Picture(String),
+}
+
+impl GameServer {
+    pub fn map_source(&self) -> MapSource {
+        let map = self.map.trim();
+        if map.is_empty() {
+            return MapSource::Auto;
+        }
+        // https://rustmaps.com/map/4250_1337 (size_seed), or `4250 1337`.
+        let numbers = map
+            .split_once("rustmaps.com/map/")
+            .map_or(map, |(_, rest)| rest);
+        let mut parts = numbers
+            .split(['_', ' ', '/', '?', ','])
+            .filter(|part| !part.is_empty());
+        if let (Some(Ok(size)), Some(Ok(seed))) = (
+            parts.next().map(str::parse::<u32>),
+            parts.next().map(str::parse::<u32>),
+        ) && (1000..=6000).contains(&size)
+        {
+            return MapSource::World { size, seed };
+        }
+        if map.starts_with("https://") && !map.contains(char::is_whitespace) {
+            return MapSource::Picture(map.to_owned());
+        }
+        MapSource::Auto
+    }
 }
 
 impl Default for GameServer {
@@ -335,6 +377,7 @@ impl Default for GameServer {
             description: String::new(),
             show_players: true,
             channel: None,
+            map: String::new(),
         }
     }
 }
@@ -775,13 +818,25 @@ pub struct LinkButton {
 /// `Label | https://url` -> a link button; `None` when malformed.
 pub fn parse_link_button(line: &str) -> Option<LinkButton> {
     let (label, url) = line.split_once('|')?;
+    link_button(label, url)
+}
+
+/// A link button from its two fields; `None` when one is empty or the link
+/// is not `https://`.
+pub fn link_button(label: &str, url: &str) -> Option<LinkButton> {
     let (label, url) = (label.trim(), url.trim());
-    let url_ok =
-        url.starts_with("https://") && url.len() <= 512 && !url.contains(char::is_whitespace);
-    (!label.is_empty() && url_ok).then(|| LinkButton {
+    (!label.is_empty() && valid_link(url)).then(|| LinkButton {
         label: label.chars().take(80).collect(),
         url: url.to_owned(),
     })
+}
+
+/// A link Discord accepts on a button: `https://`, no spaces, 512 at most.
+pub fn valid_link(url: &str) -> bool {
+    url.starts_with("https://")
+        && url.len() > "https://".len()
+        && url.len() <= 512
+        && !url.contains(char::is_whitespace)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -968,13 +1023,17 @@ impl Tickets {
 
 /// `bug | https://example.com/bugs | Message` (the message is optional).
 pub fn parse_ticket_redirect(line: &str) -> Option<TicketRedirect> {
-    let mut parts = line.splitn(3, '|').map(str::trim);
+    let mut parts = line.splitn(3, '|');
     let topic = parts.next()?;
     let url = parts.next()?;
-    let text = parts.next().unwrap_or_default();
-    let url_ok =
-        url.starts_with("https://") && url.len() <= 512 && !url.contains(char::is_whitespace);
-    (!topic.is_empty() && url_ok).then(|| TicketRedirect {
+    ticket_redirect(topic, url, parts.next().unwrap_or_default())
+}
+
+/// A topic answered with a link, from its fields; `None` when the topic is
+/// empty or the link is not `https://`.
+pub fn ticket_redirect(topic: &str, url: &str, text: &str) -> Option<TicketRedirect> {
+    let (topic, url, text) = (topic.trim(), url.trim(), text.trim());
+    (!topic.is_empty() && valid_link(url)).then(|| TicketRedirect {
         topic: topic.chars().take(80).collect(),
         url: url.to_owned(),
         text: text.chars().take(1000).collect(),
@@ -990,6 +1049,8 @@ pub struct ForumReply {
     pub channels: Vec<String>,
     /// Placeholders: `{user}` mentions the author, `{title}`, `{server}`.
     pub message: String,
+    /// Link buttons under the answer.
+    pub buttons: Vec<LinkButton>,
 }
 
 impl Default for ForumReply {
@@ -998,12 +1059,15 @@ impl Default for ForumReply {
             enabled: false,
             channels: Vec::new(),
             message: "Thanks {user} for your post! The team will look at it soon.".into(),
+            buttons: Vec::new(),
         }
     }
 }
 
 /// Most forum channels picked for the automatic answer.
 pub const MAX_FORUM_CHANNELS: usize = 25;
+/// Most link buttons under the forum answer (one Discord row).
+pub const MAX_FORUM_BUTTONS: usize = 5;
 
 impl Default for Tickets {
     fn default() -> Self {
@@ -1173,6 +1237,11 @@ impl GuildConfig {
             MAX_TEXT,
             &ForumReply::default().message,
         );
+        self.forum.buttons = std::mem::take(&mut self.forum.buttons)
+            .iter()
+            .filter_map(|button| link_button(&button.label, &button.url))
+            .take(MAX_FORUM_BUTTONS)
+            .collect();
 
         clean_id(&mut self.rules.channel);
         clean_id(&mut self.rules.verified_role);
@@ -1212,10 +1281,7 @@ impl GuildConfig {
         clean_ids(&mut self.tickets.staff_roles);
         self.tickets.redirects = std::mem::take(&mut self.tickets.redirects)
             .into_iter()
-            .filter_map(|r| {
-                let line = format!("{} | {} | {}", r.topic, r.url, r.text);
-                parse_ticket_redirect(&line)
-            })
+            .filter_map(|r| ticket_redirect(&r.topic, &r.url, &r.text))
             .take(MAX_TICKET_REDIRECTS)
             .collect();
         clean_text(&mut self.tickets.title, MAX_TITLE, &defaults.tickets.title);
@@ -1380,6 +1446,7 @@ impl GuildConfig {
                 description: legacy.description,
                 show_players: legacy.show_players,
                 channel: legacy.channel,
+                map: String::new(),
             });
         }
         self.games.servers.truncate(MAX_GAME_SERVERS);
@@ -1398,6 +1465,7 @@ impl GuildConfig {
                 &GameServer::default_name(server.kind),
             );
             server.description = server.description.trim().chars().take(MAX_TEXT).collect();
+            server.map = server.map.trim().chars().take(512).collect();
         }
         self.games
             .servers
@@ -1672,6 +1740,33 @@ mod tests {
         c.sanitize();
         assert_eq!(c.games.servers.len(), 2);
         assert_eq!(c.games.servers[1].name, "Rust server");
+        let map = |text: &str| {
+            GameServer {
+                map: text.into(),
+                ..GameServer::default()
+            }
+            .map_source()
+        };
+        assert_eq!(map(""), MapSource::Auto);
+        assert_eq!(
+            map("4250 1337"),
+            MapSource::World {
+                size: 4250,
+                seed: 1337
+            }
+        );
+        assert_eq!(
+            map("https://rustmaps.com/map/3500_99?embed=1"),
+            MapSource::World {
+                size: 3500,
+                seed: 99
+            }
+        );
+        assert_eq!(
+            map("https://example.com/map.png"),
+            MapSource::Picture("https://example.com/map.png".into())
+        );
+        assert_eq!(map("12 34"), MapSource::Auto);
         assert_eq!(c.status.repo_or(&c.releases), "Misty-MC/Misty");
 
         c.releases.alerts = vec![

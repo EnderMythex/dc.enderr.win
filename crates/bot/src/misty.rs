@@ -53,6 +53,10 @@ pub async fn command(ctx: &Ctx, name: &str, options: &Options) {
         )
     };
     let msg = match name {
+        "map" => match crate::rustmap::find(&config.games, options.str("name")) {
+            Some(server) => crate::rustmap::card(&ctx.app, server).await,
+            None => not_set("A Rust server"),
+        },
         "status" => {
             if config.status.sites.is_empty() && config.status.repo_or(&config.releases).is_empty()
             {

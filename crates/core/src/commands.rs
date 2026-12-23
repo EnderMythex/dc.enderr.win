@@ -72,6 +72,7 @@ pub const PUBLIC: &[&str] = &[
     "release",
     "download",
     "server",
+    "map",
     "rank",
     "leaderboard",
     "help",
@@ -110,6 +111,20 @@ pub fn integrations() -> Vec<Value> {
                     STRING,
                     "name",
                     "Which server, when there are several (its name)",
+                    false,
+                );
+                name["max_length"] = json!(80);
+                name
+            }],
+        ),
+        command(
+            "map",
+            "Map of the Rust server",
+            vec![{
+                let mut name = option(
+                    STRING,
+                    "name",
+                    "Which Rust server, when there are several (its name)",
                     false,
                 );
                 name["max_length"] = json!(80);

@@ -33,6 +33,7 @@ mod panels;
 mod reminders;
 mod requests;
 mod rolepanel;
+mod rustmap;
 mod scanline;
 mod settings;
 mod sol;
