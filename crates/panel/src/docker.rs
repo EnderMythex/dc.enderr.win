@@ -17,8 +17,8 @@ use std::{
 use bollard::{
     Docker,
     errors::Error,
-    models::ContainerStatsResponse,
     models::{ContainerStateStatusEnum as State, HealthStatusEnum as Health},
+    models::{ContainerStatsResponse, ContainerUpdateBody},
     query_parameters::{
         InspectContainerOptions, ListContainersOptions, LogsOptions, RestartContainerOptions,
         StatsOptions, StopContainerOptions,
@@ -135,6 +135,16 @@ struct UsageState {
     entries: HashMap<String, UsageEntry>,
     queue: Vec<BotDef>,
     working: bool,
+    limits: HashMap<String, LimitReport>,
+}
+
+/// What happened when the limits were last applied to a bot.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LimitReport {
+    /// Docker refused the limits (shown to panel admins).
+    pub error: Option<String>,
+    /// The bot went over its memory: Docker stopped it (it restarts).
+    pub out_of_memory: bool,
 }
 
 #[derive(Default)]
@@ -310,6 +320,71 @@ impl DockerClient {
             }
         }
         cached
+    }
+
+    /// The last report of [`DockerClient::apply_limits`] for a bot.
+    pub fn limit_report(&self, bot: &BotDef) -> LimitReport {
+        self.1
+            .lock()
+            .unwrap()
+            .limits
+            .get(&bot.slug)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Gives the bot's container its memory and processor limits, when it
+    /// does not have them yet.
+    pub async fn apply_limits(&self, bot: &BotDef, limits: &crate::limits::Limits) {
+        let Some(docker) = &self.0 else { return };
+        let (Some(id), status) = self.locate(bot).await else {
+            return;
+        };
+        if status == Status::Unmanaged {
+            return;
+        }
+        let inspected =
+            tokio::time::timeout(INSPECT_TIMEOUT, docker.inspect_container(&id, None)).await;
+        let Ok(Ok(info)) = inspected else { return };
+        let host = info.host_config.unwrap_or_default();
+        let memory = i64::try_from(limits.memory_bytes()).unwrap_or(i64::MAX);
+        let mut report = LimitReport {
+            out_of_memory: info
+                .state
+                .as_ref()
+                .and_then(|state| state.oom_killed)
+                .unwrap_or(false),
+            ..LimitReport::default()
+        };
+        let wanted = (Some(memory), Some(limits.nano_cpus()));
+        if (
+            host.memory.filter(|m| *m > 0),
+            host.nano_cpus.filter(|n| *n > 0),
+        ) != wanted
+        {
+            let update = ContainerUpdateBody {
+                memory: Some(memory),
+                // The same as the memory: no swap on top of it.
+                memory_swap: Some(memory),
+                nano_cpus: Some(limits.nano_cpus()),
+                ..Default::default()
+            };
+            match tokio::time::timeout(ACTION_TIMEOUT, docker.update_container(&id, update)).await {
+                Ok(Ok(())) => {
+                    tracing::info!(bot = %bot.slug, memory_mb = limits.memory_mb, cpu = limits.cpu_percent, "limits applied");
+                }
+                Ok(Err(error)) => {
+                    tracing::warn!(bot = %bot.slug, %error, "applying the limits failed");
+                    report.error = Some(error.to_string());
+                }
+                Err(_) => report.error = Some("Docker did not answer in time.".into()),
+            }
+        }
+        self.1
+            .lock()
+            .unwrap()
+            .limits
+            .insert(bot.slug.clone(), report);
     }
 
     /// Measures the queued bots one by one.

@@ -9,6 +9,7 @@ mod docker;
 mod error;
 mod guilds;
 mod legal;
+mod limits;
 mod presets;
 mod ratelimit;
 mod routes;
@@ -97,6 +98,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     tokio::spawn(stats::watch(state.clone()));
+    tokio::spawn(limits::enforce(state.clone()));
     let service = app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, service)
         .with_graceful_shutdown(async {
@@ -155,6 +157,7 @@ fn app(state: AppState) -> Router {
             get(guilds::preview),
         )
         .route("/bots/{slug}/logs", get(routes::bot_logs))
+        .route("/bots/{slug}/limits", post(routes::save_limits))
         .route(
             "/bots/{slug}/commands",
             get(routes::bot_commands).post(routes::save_commands),

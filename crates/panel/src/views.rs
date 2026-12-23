@@ -98,6 +98,7 @@ pub fn flash_text(code: &str) -> Option<&'static str> {
         "saved" => "Settings saved. The bot applies them within a few seconds.",
         "guild" => "Saved. The bot applies the change within a few seconds.",
         "started" => "The bot is starting.",
+        "limits" => "Limits saved. Docker applies them within a few seconds.",
         "stopped" => "The bot has been stopped.",
         "restarted" => "The bot is restarting.",
         "profile" => "Profile updated. Discord can take a minute to show it everywhere.",
@@ -654,13 +655,13 @@ fn status_notice(bot: &BotView) -> Markup {
     }
 }
 
-/// "512 B", "42.1 MB", "1.3 GB".
+/// "512 B", "42.1 MB", "1.3 GB" (1 MB = 1024 KB, as Docker counts).
 fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
     let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
         unit += 1;
     }
     if unit == 0 {
@@ -683,19 +684,43 @@ fn meter(value: u64, max: u64) -> Markup {
     html! { meter.usage-meter min="0" max=(max) value=(value.min(max)) low=(max * 7 / 10) high=(max * 9 / 10) optimum="0" {} }
 }
 
-/// Processor, memory and disk of the bot.
-fn resources(bot: &BotView) -> Markup {
+/// Processor, memory and disk of the bot, against its limits. Panel
+/// admins change the limits here; owners are told whom to ask.
+fn resources(session: &Session, bot: &BotView) -> Markup {
     let running = matches!(bot.status, Status::Running { .. });
     let usage = bot.usage.clone().unwrap_or_default();
+    let limits = &bot.limits;
+    let disk = usage.container_bytes.unwrap_or(0) + usage.data_bytes.unwrap_or(0);
+    let disk_known = usage.container_bytes.is_some() || usage.data_bytes.is_some();
+    let over_disk = disk_known && disk > limits.disk_bytes();
+    let near = |used: u64, max: u64| max > 0 && used * 10 >= max * 9;
+    let ask = if session.is_admin {
+        "Change the limits below."
+    } else {
+        "Need more? Ask an administrator."
+    };
     html! {
-        section.card {
+        section.card.form {
             h2 { "Resources" }
             p.muted {
                 @if bot.usage.is_some() {
-                    "Measured from Docker about every minute (disk every 15 minutes). Reload the page for newer numbers."
+                    "Use and limits of the bot, measured from Docker about every minute (disk every 15 minutes)."
                 } @else {
                     "Being measured: reload the page in a few seconds."
                 }
+            }
+            @if bot.limit_report.out_of_memory {
+                div.notice.bad role="alert" {
+                    "The bot went over its memory limit (" (limits.memory_mb) " MB): Docker stopped it and it restarts. " (ask)
+                }
+            }
+            @if over_disk {
+                div.notice.warn role="status" {
+                    "The bot uses more disk than allowed (" (format_bytes(disk)) " of " (limits.disk_mb) " MB). " (ask)
+                }
+            }
+            @if session.is_admin && let Some(error) = &bot.limit_report.error {
+                div.notice.bad role="alert" { "Docker refused the limits: " (error) }
             }
             div.usage-grid {
                 div.usage-tile {
@@ -703,30 +728,31 @@ fn resources(bot: &BotView) -> Markup {
                     @match usage.cpu_percent.filter(|_| running) {
                         Some(cpu) => {
                             span.usage-value { (format_cpu(cpu)) }
-                            (meter((cpu * 10.0) as u64, 1000))
-                            span.usage-sub { "of one core" }
+                            (meter((cpu * 10.0) as u64, u64::from(limits.cpu_percent) * 10))
                         }
                         None => span.usage-value.muted { "—" }
                     }
+                    span.usage-sub { "Limit: " (limits.cpu_percent) "% of a core" }
                 }
                 div.usage-tile {
                     span.usage-label { "Memory (RAM)" }
                     @match usage.memory_bytes.filter(|_| running) {
                         Some(used) => {
                             span.usage-value { (format_bytes(used)) }
-                            @if let Some(limit) = usage.memory_limit {
-                                (meter(used / 1024, (limit / 1024).max(1)))
-                                span.usage-sub { "of " (format_bytes(limit)) }
+                            (meter(used / 1024, limits.memory_bytes() / 1024))
+                            @if near(used, limits.memory_bytes()) {
+                                span.usage-sub.warn-text { "Close to the limit" }
                             }
                         }
                         None => span.usage-value.muted { "—" }
                     }
+                    span.usage-sub { "Limit: " (limits.memory_mb) " MB" }
                 }
                 div.usage-tile {
                     span.usage-label { "Storage" }
-                    @let total = usage.container_bytes.unwrap_or(0) + usage.data_bytes.unwrap_or(0);
-                    @if usage.container_bytes.is_some() || usage.data_bytes.is_some() {
-                        span.usage-value { (format_bytes(total)) }
+                    @if disk_known {
+                        span.usage-value { (format_bytes(disk)) }
+                        (meter(disk / 1024, limits.disk_bytes() / 1024))
                         span.usage-sub {
                             @if let Some(data) = usage.data_bytes { "Data " (format_bytes(data)) }
                             @if let Some(container) = usage.container_bytes { " · container " (format_bytes(container)) }
@@ -734,10 +760,28 @@ fn resources(bot: &BotView) -> Markup {
                     } @else {
                         span.usage-value.muted { "—" }
                     }
+                    span.usage-sub { "Limit: " (limits.disk_mb) " MB" }
                 }
             }
             @if !running {
                 p.hint { "Processor and memory show once the bot is running." }
+            }
+            @if session.is_admin {
+                form.limits-form method="post" action={ "/bots/" (bot.def.slug) "/limits" } {
+                    (csrf_field(session))
+                    p.hint {
+                        "Memory and processor are enforced by Docker (a bot over its memory is stopped and restarted); "
+                        "the disk limit only warns. Only panel admins can change these."
+                    }
+                    div.field-row {
+                        (number_input("memory_mb", "Memory (MB)", "", limits.memory_mb, crate::limits::MEMORY_RANGE.0, crate::limits::MEMORY_RANGE.1))
+                        (number_input("cpu_percent", "Processor (% of a core)", "", limits.cpu_percent, crate::limits::CPU_RANGE.0, crate::limits::CPU_RANGE.1))
+                        (number_input("disk_mb", "Disk (MB)", "", limits.disk_mb, crate::limits::DISK_RANGE.0, crate::limits::DISK_RANGE.1))
+                    }
+                    div.form-actions { button.btn.primary type="submit" { "Save the limits" } }
+                }
+            } @else {
+                p.hint { "These limits are set by the administrators. Need more memory, processor or disk? Ask an administrator." }
             }
         }
     }
@@ -789,7 +833,7 @@ pub fn bot_overview(
                 }
             }
         }
-        (resources(bot))
+        (resources(session, bot))
         section.card {
             h2 { "Details" }
             dl.details {
@@ -3272,8 +3316,8 @@ mod uptime_tests {
     #[test]
     fn sizes() {
         assert_eq!(format_bytes(512), "512 B");
-        assert_eq!(format_bytes(42_100_000), "42.1 MB");
-        assert_eq!(format_bytes(1_300_000_000), "1.3 GB");
+        assert_eq!(format_bytes(42 * 1024 * 1024 + 110_000), "42.1 MB");
+        assert_eq!(format_bytes(1_395_864_371), "1.3 GB");
         assert_eq!(format_cpu(0.31), "0.3%");
         assert_eq!(format_cpu(57.4), "57%");
     }
@@ -3318,6 +3362,8 @@ mod render_tests {
             identity: None,
             status: Status::Missing,
             usage: None,
+            limits: Default::default(),
+            limit_report: Default::default(),
         };
         let channel = |id: &str, name: &str, kind| Channel {
             id: id.into(),
@@ -3381,6 +3427,8 @@ mod render_tests {
             }),
             def: bot.def.clone(),
             identity: None,
+            limits: Default::default(),
+            limit_report: Default::default(),
         };
         let session = Session::for_tests(true);
         let overview = bot_overview(
@@ -3392,9 +3440,19 @@ mod render_tests {
         )
         .into_string();
         assert!(
-            overview.contains("48.0 MB") && overview.contains("15.4 MB"),
+            overview.contains("45.8 MB") && overview.contains("Limit: 200 MB"),
             "{overview}"
         );
+        assert!(overview.contains("Save the limits"));
+        let owner = bot_overview(
+            &Session::for_tests(false),
+            &running,
+            &dc_core::settings::BotSettings::default(),
+            None,
+            None,
+        )
+        .into_string();
+        assert!(owner.contains("Ask an administrator") && !owner.contains("Save the limits"));
         let dashboard =
             dashboard(&session, std::slice::from_ref(&running), &[], None).into_string();
         assert!(dashboard.contains("RAM"));
