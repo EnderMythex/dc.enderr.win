@@ -116,14 +116,33 @@ pub struct Usage {
     pub data_bytes: Option<u64>,
 }
 
-/// Usage is measured again after this long.
-const USAGE_FRESH: Duration = Duration::from_secs(45);
+/// Processor and memory are measured again after this long.
+const USAGE_FRESH: Duration = Duration::from_secs(60);
+/// Disk sizes cost Docker a walk through every file of the container:
+/// measured rarely.
+const SIZE_FRESH: Duration = Duration::from_secs(15 * 60);
 const USAGE_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Clone)]
 pub struct DockerClient(Option<Docker>, UsageCache);
 
-type UsageCache = Arc<Mutex<HashMap<String, (Instant, Usage)>>>;
+type UsageCache = Arc<Mutex<UsageState>>;
+
+/// Measures, and the bots waiting for one. A single worker measures them
+/// one after the other, so Docker is never asked for several at once.
+#[derive(Default)]
+struct UsageState {
+    entries: HashMap<String, UsageEntry>,
+    queue: Vec<BotDef>,
+    working: bool,
+}
+
+#[derive(Default)]
+struct UsageEntry {
+    measured: Option<Instant>,
+    sized: Option<Instant>,
+    usage: Usage,
+}
 
 impl DockerClient {
     pub fn connect() -> Self {
@@ -271,62 +290,77 @@ impl DockerClient {
         }
     }
 
-    /// The last measure of a bot's usage, right away; a new one is taken in
-    /// the background when it is old (pages never wait for Docker).
+    /// The last measure of a bot's usage, right away. When it is old, the
+    /// bot is queued for the background worker: pages never wait for it.
     pub fn usage_cached(&self, bot: &BotDef) -> Option<Usage> {
-        let cached = self.1.lock().unwrap().get(&bot.slug).cloned();
-        let stale = cached
-            .as_ref()
-            .is_none_or(|(at, _)| at.elapsed() > USAGE_FRESH);
-        if stale && self.0.is_some() {
-            // Marked as measured now, so one refresh runs at a time.
-            {
-                let mut cache = self.1.lock().unwrap();
-                let entry = cache
-                    .entry(bot.slug.clone())
-                    .or_insert_with(|| (Instant::now(), Usage::default()));
-                entry.0 = Instant::now();
+        let mut state = self.1.lock().unwrap();
+        let entry = state.entries.get(&bot.slug);
+        let cached = entry
+            .filter(|entry| entry.usage != Usage::default())
+            .map(|entry| entry.usage.clone());
+        let stale = entry
+            .and_then(|entry| entry.measured)
+            .is_none_or(|at| at.elapsed() > USAGE_FRESH);
+        if stale && self.0.is_some() && !state.queue.iter().any(|b| b.slug == bot.slug) {
+            state.queue.push(bot.clone());
+            if !state.working {
+                state.working = true;
+                let client = self.clone();
+                tokio::spawn(async move { client.work().await });
             }
-            let (client, bot) = (self.clone(), bot.clone());
-            tokio::spawn(async move {
-                if let Some(usage) = client.measure(&bot).await {
-                    client
-                        .1
-                        .lock()
-                        .unwrap()
-                        .insert(bot.slug.clone(), (Instant::now(), usage));
-                }
-            });
         }
         cached
-            .map(|(_, usage)| usage)
-            .filter(|usage| *usage != Usage::default())
     }
 
-    /// Measures a bot's usage now (a second or two: Docker samples the
-    /// processor twice).
-    pub async fn usage(&self, bot: &BotDef) -> Option<Usage> {
-        let usage = self.measure(bot).await?;
-        self.1
-            .lock()
-            .unwrap()
-            .insert(bot.slug.clone(), (Instant::now(), usage.clone()));
-        Some(usage)
+    /// Measures the queued bots one by one.
+    async fn work(&self) {
+        loop {
+            let next = {
+                let mut state = self.1.lock().unwrap();
+                if state.queue.is_empty() {
+                    state.working = false;
+                    return;
+                }
+                let bot = state.queue.remove(0);
+                let sized = state.entries.get(&bot.slug).and_then(|entry| entry.sized);
+                let previous = state
+                    .entries
+                    .get(&bot.slug)
+                    .map(|entry| entry.usage.clone());
+                (bot, sized, previous)
+            };
+            let (bot, sized, previous) = next;
+            let with_sizes = sized.is_none_or(|at| at.elapsed() > SIZE_FRESH);
+            let mut usage = self.measure(&bot, with_sizes).await;
+            if !with_sizes && let Some(previous) = previous {
+                usage.container_bytes = previous.container_bytes;
+                usage.data_bytes = previous.data_bytes;
+            }
+            let now = Instant::now();
+            let mut state = self.1.lock().unwrap();
+            let entry = state.entries.entry(bot.slug.clone()).or_default();
+            entry.measured = Some(now);
+            if with_sizes {
+                entry.sized = Some(now);
+            }
+            entry.usage = usage;
+        }
     }
 
-    async fn measure(&self, bot: &BotDef) -> Option<Usage> {
-        let docker = self.0.as_ref()?;
-        let data = tokio::task::spawn_blocking({
-            let dir = bot.dir.clone();
-            move || folder_size(&dir)
-        });
-        let (id, status) = self.locate(bot).await;
-        let mut usage = Usage {
-            data_bytes: data.await.ok(),
-            ..Usage::default()
+    async fn measure(&self, bot: &BotDef, with_sizes: bool) -> Usage {
+        let mut usage = Usage::default();
+        let Some(docker) = &self.0 else {
+            return usage;
         };
+        if with_sizes {
+            let dir = bot.dir.clone();
+            usage.data_bytes = tokio::task::spawn_blocking(move || folder_size(&dir))
+                .await
+                .ok();
+        }
+        let (id, status) = self.locate(bot).await;
         let Some(id) = id.filter(|_| status.is_controllable()) else {
-            return Some(usage);
+            return usage;
         };
         let stats = async {
             let options = StatsOptions {
@@ -335,19 +369,17 @@ impl DockerClient {
             };
             docker.stats(&id, Some(options)).next().await
         };
-        let size = docker.inspect_container(&id, Some(InspectContainerOptions { size: true }));
-        let (stats, size) = tokio::join!(
-            tokio::time::timeout(USAGE_TIMEOUT, stats),
-            tokio::time::timeout(USAGE_TIMEOUT, size)
-        );
-        if let Ok(Some(Ok(stats))) = stats {
+        if let Ok(Some(Ok(stats))) = tokio::time::timeout(USAGE_TIMEOUT, stats).await {
             usage.cpu_percent = cpu_percent(&stats);
             (usage.memory_bytes, usage.memory_limit) = memory(&stats);
         }
-        if let Ok(Ok(info)) = size {
-            usage.container_bytes = info.size_rw.and_then(|bytes| u64::try_from(bytes).ok());
+        if with_sizes {
+            let size = docker.inspect_container(&id, Some(InspectContainerOptions { size: true }));
+            if let Ok(Ok(info)) = tokio::time::timeout(USAGE_TIMEOUT, size).await {
+                usage.container_bytes = info.size_rw.and_then(|bytes| u64::try_from(bytes).ok());
+            }
         }
-        Some(usage)
+        usage
     }
 
     /// Last lines of the container output (stdout and stderr).

@@ -213,11 +213,7 @@ pub async fn bot_overview(
 ) -> Page {
     let def = owned_bot(&state, &session, &slug).await?;
     let settings = BotSettings::load(&def.dir)?;
-    let mut bot = BotView::load(&state, def).await;
-    if bot.usage.is_none() {
-        // First visit: measured now (a second or two).
-        bot.usage = state.docker.usage(&bot.def).await;
-    }
+    let bot = BotView::load(&state, def).await;
     Ok(views::bot_overview(&session, &bot, &settings, flash.text(), None).into_response())
 }
 
