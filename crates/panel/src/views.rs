@@ -548,6 +548,16 @@ pub fn dashboard(
                         p.bot-card-desc {
                             @if let Some(description) = &bot.def.description { (description) }
                         }
+                        @if let Some(usage) = &bot.usage {
+                            @let running = matches!(bot.status, Status::Running { .. });
+                            div.bot-card-stats {
+                                @if let Some(memory) = usage.memory_bytes.filter(|_| running) { span { "RAM " strong { (format_bytes(memory)) } } }
+                                @if let Some(cpu) = usage.cpu_percent.filter(|_| running) { span { "CPU " strong { (format_cpu(cpu)) } } }
+                                @if usage.container_bytes.is_some() || usage.data_bytes.is_some() {
+                                    span { "Disk " strong { (format_bytes(usage.container_bytes.unwrap_or(0) + usage.data_bytes.unwrap_or(0))) } }
+                                }
+                            }
+                        }
                         div.bot-card-foot {
                             span.bot-card-uptime {
                                 @if let Some(uptime) = online_for(&bot.status) {
@@ -644,6 +654,89 @@ fn status_notice(bot: &BotView) -> Markup {
     }
 }
 
+/// "512 B", "42.1 MB", "1.3 GB".
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+fn format_cpu(percent: f64) -> String {
+    if percent < 10.0 {
+        format!("{percent:.1}%")
+    } else {
+        format!("{percent:.0}%")
+    }
+}
+
+/// Share of a total as a bar: `meter` with no inline style (CSP).
+fn meter(value: u64, max: u64) -> Markup {
+    html! { meter.usage-meter min="0" max=(max) value=(value.min(max)) low=(max * 7 / 10) high=(max * 9 / 10) optimum="0" {} }
+}
+
+/// Processor, memory and disk of the bot.
+fn resources(bot: &BotView) -> Markup {
+    let running = matches!(bot.status, Status::Running { .. });
+    let usage = bot.usage.clone().unwrap_or_default();
+    html! {
+        section.card {
+            h2 { "Resources" }
+            p.muted { "Measured from Docker about every minute. Reload the page for newer numbers." }
+            div.usage-grid {
+                div.usage-tile {
+                    span.usage-label { "Processor" }
+                    @match usage.cpu_percent.filter(|_| running) {
+                        Some(cpu) => {
+                            span.usage-value { (format_cpu(cpu)) }
+                            (meter((cpu * 10.0) as u64, 1000))
+                            span.usage-sub { "of one core" }
+                        }
+                        None => span.usage-value.muted { "—" }
+                    }
+                }
+                div.usage-tile {
+                    span.usage-label { "Memory (RAM)" }
+                    @match usage.memory_bytes.filter(|_| running) {
+                        Some(used) => {
+                            span.usage-value { (format_bytes(used)) }
+                            @if let Some(limit) = usage.memory_limit {
+                                (meter(used / 1024, (limit / 1024).max(1)))
+                                span.usage-sub { "of " (format_bytes(limit)) }
+                            }
+                        }
+                        None => span.usage-value.muted { "—" }
+                    }
+                }
+                div.usage-tile {
+                    span.usage-label { "Storage" }
+                    @let total = usage.container_bytes.unwrap_or(0) + usage.data_bytes.unwrap_or(0);
+                    @if usage.container_bytes.is_some() || usage.data_bytes.is_some() {
+                        span.usage-value { (format_bytes(total)) }
+                        span.usage-sub {
+                            @if let Some(data) = usage.data_bytes { "Data " (format_bytes(data)) }
+                            @if let Some(container) = usage.container_bytes { " · container " (format_bytes(container)) }
+                        }
+                    } @else {
+                        span.usage-value.muted { "—" }
+                    }
+                }
+            }
+            @if !running {
+                p.hint { "Processor and memory show once the bot is running." }
+            }
+        }
+    }
+}
+
 pub fn bot_overview(
     session: &Session,
     bot: &BotView,
@@ -690,6 +783,7 @@ pub fn bot_overview(
                 }
             }
         }
+        (resources(bot))
         section.card {
             h2 { "Details" }
             dl.details {
@@ -1260,6 +1354,46 @@ fn checks(
     }
 }
 
+/// The sub-parts of a long section: listed under it in the side menu,
+/// shown one at a time with the script (all of them without it).
+fn module_parts(module: &str) -> &'static [(&'static str, &'static str)] {
+    match module {
+        "welcome" => &[
+            ("message", "Welcome message"),
+            ("roles", "Roles on arrival"),
+            ("mentions", "Channel mentions"),
+            ("dm", "Private message"),
+        ],
+        "tickets" => &[
+            ("panel", "Panel and staff"),
+            ("topics", "Topics and links"),
+            ("look", "Look and form"),
+        ],
+        "levels" => &[
+            ("settings", "XP and announcements"),
+            ("rewards", "Role rewards"),
+            ("channels", "Channels without XP"),
+        ],
+        _ => &[],
+    }
+}
+
+/// One sub-part of a section (see [`module_parts`]); its title comes from
+/// there. The module is found from the part id, unique per section.
+fn part(id: &str, content: Markup) -> Markup {
+    let title = ["welcome", "tickets", "levels"]
+        .iter()
+        .flat_map(|module| module_parts(module))
+        .find(|(part, _)| *part == id)
+        .map_or("", |(_, title)| title);
+    html! {
+        section.part id={ "part-" (id) } data-part=(id) {
+            h3.part-title { (title) }
+            (content)
+        }
+    }
+}
+
 /// Repeatable rows (links, buttons…): every row up to `max` is in the
 /// page, saved ones first. With the script, empty rows wait behind an Add
 /// button and each row gets a Remove button; without it they all show.
@@ -1456,23 +1590,30 @@ fn guild_fields(
             let welcome = &config.welcome;
             html! {
                 h2 { "Welcome" }
-                (switch("enabled", "Welcome new members", "Posts a message when someone joins.", welcome.enabled))
-                (channel_select("channel", "Welcome channel", "", text_channels(), &welcome.channel))
-                (textarea("text", "Message", "Placeholders: {user} mentions the member, {name} their name, {server} the server name, {count} the member number.", &welcome.message, 4, 1800))
-                (switch("image", "Attach the welcome image", "A card with the member's avatar, name and member number.", welcome.image))
-                (role_checks("roles", "Roles given on arrival", "The bot's role must be above these roles.", &risks, &welcome.auto_roles, "give"))
-                (checks("channels", "Mention new members in these channels", "Optional, up to 10. The bot mentions each new member in every channel ticked here, then deletes the mention after a few seconds: the channels light up for them without leaving messages behind. Works even if the welcome message is off.", &channel_items, &welcome.ping_channels))
-                (number_input("ping_seconds", "Delete the mentions after (seconds)", "", welcome.ping_seconds, 1, 60))
-                (switch("thread", "Open a thread on each welcome message", "Members can greet the newcomer there without filling the channel. The bot needs the Create Public Threads permission in the welcome channel.", welcome.thread))
-                (field("thread_name", "Thread name", "Placeholders: {name} the member's name, {server} the server name.", html! {
-                    input #thread_name type="text" name="thread_name" value=(welcome.thread_name) maxlength="100";
+                (part("message", html! {
+                    (switch("enabled", "Welcome new members", "Posts a message when someone joins.", welcome.enabled))
+                    (channel_select("channel", "Welcome channel", "", text_channels(), &welcome.channel))
+                    (textarea("text", "Message", "Placeholders: {user} mentions the member, {name} their name, {server} the server name, {count} the member number.", &welcome.message, 4, 1800))
+                    (switch("image", "Attach the welcome image", "A card with the member's avatar, name and member number.", welcome.image))
+                    (switch("thread", "Open a thread on each welcome message", "Members can greet the newcomer there without filling the channel. The bot needs the Create Public Threads permission in the welcome channel.", welcome.thread))
+                    (field("thread_name", "Thread name", "Placeholders: {name} the member's name, {server} the server name.", html! {
+                        input #thread_name type="text" name="thread_name" value=(welcome.thread_name) maxlength="100";
+                    }))
                 }))
-                h2.section-title { "Private message" }
-                (switch("dm_enabled", "Send a private message to new members", "Members who do not accept DMs simply do not get it. Works even if the welcome message is off.", welcome.dm_enabled))
-                (textarea("dm_text", "Message", "Placeholders: {user}, {server}. Discord formatting works.", &welcome.dm_text, 5, 1800))
-                (textarea("dm_text_en", "English version (optional)", "When filled in, the message gets a language button to switch between the two.", &welcome.dm_text_en, 5, 1800))
-                (switch("dm_safety", "Add the anti-scam tips", "Staff never DMs first, never share your seed phrase, and how to turn off DMs (with a picture).", welcome.dm_safety))
-                (link_rows("Link buttons", "Up to 3 buttons under the private message, each opening a link (https://…).", &welcome.dm_links, dc_core::guild::MAX_DM_LINKS))
+                (part("roles", html! {
+                    (role_checks("roles", "Roles given on arrival", "The bot's role must be above these roles.", &risks, &welcome.auto_roles, "give"))
+                }))
+                (part("mentions", html! {
+                    (checks("channels", "Mention new members in these channels", "Optional, up to 10. The bot mentions each new member in every channel ticked here, then deletes the mention after a few seconds: the channels light up for them without leaving messages behind. Works even if the welcome message is off.", &channel_items, &welcome.ping_channels))
+                    (number_input("ping_seconds", "Delete the mentions after (seconds)", "", welcome.ping_seconds, 1, 60))
+                }))
+                (part("dm", html! {
+                    (switch("dm_enabled", "Send a private message to new members", "Members who do not accept DMs simply do not get it. Works even if the welcome message is off.", welcome.dm_enabled))
+                    (textarea("dm_text", "Message", "Placeholders: {user}, {server}. Discord formatting works.", &welcome.dm_text, 5, 1800))
+                    (textarea("dm_text_en", "English version (optional)", "When filled in, the message gets a language button to switch between the two.", &welcome.dm_text_en, 5, 1800))
+                    (switch("dm_safety", "Add the anti-scam tips", "Staff never DMs first, never share your seed phrase, and how to turn off DMs (with a picture).", welcome.dm_safety))
+                    (link_rows("Link buttons", "Up to 3 buttons under the private message, each opening a link (https://…).", &welcome.dm_links, dc_core::guild::MAX_DM_LINKS))
+                }))
             }
         }
         "rules" => {
@@ -1539,56 +1680,62 @@ fn guild_fields(
             let tickets = &config.tickets;
             html! {
                 h2 { "Tickets" }
-                (switch("enabled", "Enable tickets", "The bot posts a panel members use to open a private channel with the staff.", tickets.enabled))
-                (channel_select("channel", "Panel channel", "", text_channels(), &tickets.panel_channel))
-                (channel_select("category", "Ticket category", "New ticket channels are created in this category.", categories(), &tickets.category))
-                (channel_select("log_channel", "Transcript channel", "A transcript is sent here when a ticket is closed.", text_channels(), &tickets.log_channel))
-                (role_checks("roles", "Staff roles", "These roles can see, claim and close tickets.", &risks, &tickets.staff_roles, "staff"))
-                (field("title", "Panel title", "", html! {
-                    input #title type="text" name="title" value=(tickets.title) maxlength="80" required;
+                (part("panel", html! {
+                    (switch("enabled", "Enable tickets", "The bot posts a panel members use to open a private channel with the staff.", tickets.enabled))
+                    (channel_select("channel", "Panel channel", "", text_channels(), &tickets.panel_channel))
+                    (channel_select("category", "Ticket category", "New ticket channels are created in this category.", categories(), &tickets.category))
+                    (channel_select("log_channel", "Transcript channel", "A transcript is sent here when a ticket is closed.", text_channels(), &tickets.log_channel))
+                    (role_checks("roles", "Staff roles", "These roles can see, claim and close tickets.", &risks, &tickets.staff_roles, "staff"))
+                    (field("title", "Panel title", "", html! {
+                        input #title type="text" name="title" value=(tickets.title) maxlength="80" required;
+                    }))
+                    (textarea("text", "Panel text", "", &tickets.text, 4, 1800))
                 }))
-                (textarea("text", "Panel text", "", &tickets.text, 4, 1800))
-                (textarea("topics", "Topics", "Optional, one per line (10 max). Members then pick a topic from a menu.", &tickets.topics.join("\n"), 4, 900))
-                (row_editor(
-                    "Topics answered with a link",
-                    "When a member picks one of these topics, they first get the link privately (e.g. your bug report page), with a Human assistance button to open the ticket anyway.",
-                    "Add a topic with a link",
-                    dc_core::guild::MAX_TICKET_REDIRECTS,
-                    |index| {
-                        let redirect = tickets.redirects.get(index);
-                        let current = redirect.map_or("", |r| r.topic.as_str());
-                        html! {
-                            label.rows-field {
-                                span.label-text { "Topic" }
-                                @if tickets.topics.is_empty() {
-                                    input type="text" name="redirect_topic" value=(current) placeholder="bug" maxlength="80";
-                                } @else {
-                                    select name="redirect_topic" {
-                                        option value="" { "— Pick a topic —" }
-                                        @for topic in &tickets.topics {
-                                            option value=(topic) selected[topic == current] { (topic) }
-                                        }
-                                        @if !current.is_empty() && !tickets.topics.iter().any(|t| t == current) {
-                                            option value=(current) selected { (current) " (word)" }
+                (part("topics", html! {
+                    (textarea("topics", "Topics", "Optional, one per line (10 max). Members then pick a topic from a menu.", &tickets.topics.join("\n"), 4, 900))
+                    (row_editor(
+                        "Topics answered with a link",
+                        "When a member picks one of these topics, they first get the link privately (e.g. your bug report page), with a Human assistance button to open the ticket anyway.",
+                        "Add a topic with a link",
+                        dc_core::guild::MAX_TICKET_REDIRECTS,
+                        |index| {
+                            let redirect = tickets.redirects.get(index);
+                            let current = redirect.map_or("", |r| r.topic.as_str());
+                            html! {
+                                label.rows-field {
+                                    span.label-text { "Topic" }
+                                    @if tickets.topics.is_empty() {
+                                        input type="text" name="redirect_topic" value=(current) placeholder="bug" maxlength="80";
+                                    } @else {
+                                        select name="redirect_topic" {
+                                            option value="" { "— Pick a topic —" }
+                                            @for topic in &tickets.topics {
+                                                option value=(topic) selected[topic == current] { (topic) }
+                                            }
+                                            @if !current.is_empty() && !tickets.topics.iter().any(|t| t == current) {
+                                                option value=(current) selected { (current) " (word)" }
+                                            }
                                         }
                                     }
                                 }
+                                (row_input("redirect_url", "Link", redirect.map_or("", |r| r.url.as_str()), "https://mistly.cc/bugs", 512, "url"))
+                                label.rows-field.wide {
+                                    span.label-text { "Message (optional)" }
+                                    input type="text" name="redirect_text" value=(redirect.map_or("", |r| r.text.as_str()))
+                                        placeholder="Default: a sentence with the link and the Human assistance button" maxlength="1000";
+                                }
                             }
-                            (row_input("redirect_url", "Link", redirect.map_or("", |r| r.url.as_str()), "https://mistly.cc/bugs", 512, "url"))
-                            label.rows-field.wide {
-                                span.label-text { "Message (optional)" }
-                                input type="text" name="redirect_text" value=(redirect.map_or("", |r| r.text.as_str()))
-                                    placeholder="Default: a sentence with the link and the Human assistance button" maxlength="1000";
-                            }
-                        }
-                    },
-                ))
-                @if tickets.topics.is_empty() {
-                    p.hint { "Tip: add topics above (e.g. Report a bug) so members pick one from a menu; a link then applies to the topics containing its word." }
-                }
-                (number_input("max_open", "Open tickets per member", "", tickets.max_open, 1, 5))
-                (look_fields(&tickets.look, true))
-                (switch("questions", "Ask questions before opening", "A form opens first; the answers are posted in the ticket. Topics with \"bug\" in their name ask for the steps, what happened, what was expected, whether it happens every time and a crash code; topics about an idea or a feature ask for the idea, why and how; the others ask for the request. In French when the topic is in French.", tickets.questions))
+                        },
+                    ))
+                    @if tickets.topics.is_empty() {
+                        p.hint { "Tip: add topics above (e.g. Report a bug) so members pick one from a menu; a link then applies to the topics containing its word." }
+                    }
+                    (number_input("max_open", "Open tickets per member", "", tickets.max_open, 1, 5))
+                }))
+                (part("look", html! {
+                    (look_fields(&tickets.look, true))
+                    (switch("questions", "Ask questions before opening", "A form opens first; the answers are posted in the ticket. Topics with \"bug\" in their name ask for the steps, what happened, what was expected, whether it happens every time and a crash code; topics about an idea or a feature ask for the idea, why and how; the others ask for the request. In French when the topic is in French.", tickets.questions))
+                }))
             }
         }
         "levels" => {
@@ -1601,29 +1748,35 @@ fn guild_fields(
             let rows = (xp.rewards.len() + 1).clamp(5, dc_core::guild::MAX_REWARDS);
             html! {
                 h2 { "Levels" }
-                (switch("enabled", "Enable levels", "Members earn XP by chatting. Commands: /rank and /leaderboard.", xp.enabled))
-                div.field-row {
-                    (number_input("min_xp", "Minimum XP per message", "", xp.min_xp, 1, 500))
-                    (number_input("max_xp", "Maximum XP per message", "", xp.max_xp, 1, 500))
-                    (number_input("cooldown", "Cooldown (seconds)", "", xp.cooldown_secs, 0, 3600))
-                }
-                (choice("announce", "Level-up announcements", "", &announce, &xp.announce))
-                (channel_select("channel", "Announcement channel", "Used when announcements go to a specific channel.", text_channels(), &xp.announce_channel))
-                fieldset.checks {
-                    legend { "Role rewards" }
-                    p.hint { "Give a role when a member reaches a level. Leave a level empty to skip the row." }
-                    @for index in 0..rows {
-                        @let reward = xp.rewards.get(index);
-                        div.reward-row {
-                            input type="number" name="reward_level" min="1" max="500" placeholder="Level"
-                                aria-label="Level" value=[reward.map(|r| r.level)];
-                            select name="reward_role" aria-label="Role" data-warn="give" data-warn-label="Role rewards" {
-                                (role_options(roles, reward.map(|r| r.role.as_str())))
+                (part("settings", html! {
+                    (switch("enabled", "Enable levels", "Members earn XP by chatting. Commands: /rank and /leaderboard.", xp.enabled))
+                    div.field-row {
+                        (number_input("min_xp", "Minimum XP per message", "", xp.min_xp, 1, 500))
+                        (number_input("max_xp", "Maximum XP per message", "", xp.max_xp, 1, 500))
+                        (number_input("cooldown", "Cooldown (seconds)", "", xp.cooldown_secs, 0, 3600))
+                    }
+                    (choice("announce", "Level-up announcements", "", &announce, &xp.announce))
+                    (channel_select("channel", "Announcement channel", "Used when announcements go to a specific channel.", text_channels(), &xp.announce_channel))
+                }))
+                (part("rewards", html! {
+                    fieldset.checks {
+                        legend { "Role rewards" }
+                        p.hint { "Give a role when a member reaches a level. Leave a level empty to skip the row." }
+                        @for index in 0..rows {
+                            @let reward = xp.rewards.get(index);
+                            div.reward-row {
+                                input type="number" name="reward_level" min="1" max="500" placeholder="Level"
+                                    aria-label="Level" value=[reward.map(|r| r.level)];
+                                select name="reward_role" aria-label="Role" data-warn="give" data-warn-label="Role rewards" {
+                                    (role_options(roles, reward.map(|r| r.role.as_str())))
+                                }
                             }
                         }
                     }
-                }
-                (checks("channels", "Channels without XP", "", &channel_items, &xp.ignored_channels))
+                }))
+                (part("channels", html! {
+                    (checks("channels", "Channels without XP", "", &channel_items, &xp.ignored_channels))
+                }))
             }
         }
         "logs" => {
@@ -2692,6 +2845,28 @@ fn backup(session: &Session, base: &str, guild: &str) -> Markup {
                 button.btn.primary type="submit" { "Review the import" }
             }
         }
+        section.card.form {
+            h2 { "Presets" }
+            p.muted {
+                "Ready-made settings to start quickly. A preset turns features on and fills texts; "
+                "it keeps your channels and roles, and you will see every change before it is saved."
+            }
+            div.preset-grid {
+                @for preset in crate::presets::PRESETS {
+                    form.preset-card method="post" action={ (base) "/preset" } {
+                        (csrf_field(session))
+                        input type="hidden" name="preset" value=(preset.id);
+                        div.preset-head {
+                            span.preset-emoji aria-hidden="true" { (preset.emoji) }
+                            strong { (preset.name) }
+                        }
+                        p.preset-desc { (preset.description) }
+                        p.preset-then { "Then: " (preset.then) }
+                        button.btn type="submit" { "Preview this preset" }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2813,6 +2988,13 @@ fn side_nav(base: &str, bot: &BotView, config: &GuildConfig, module: &str) -> Ma
                 span.side-label { (section_label(id)) }
                 @if let Some(on) = section_on(config, id) {
                     span.state-dot.on[on] title=(if on { "On" } else { "Off" }) {}
+                }
+            }
+            @if active && !module_parts(id).is_empty() {
+                div.side-sub {
+                    @for (part, title) in module_parts(id) {
+                        a.side-sublink href={ "#part-" (part) } data-part-link=(part) { (title) }
+                    }
                 }
             }
         }
@@ -3082,6 +3264,15 @@ mod uptime_tests {
     use super::*;
 
     #[test]
+    fn sizes() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(42_100_000), "42.1 MB");
+        assert_eq!(format_bytes(1_300_000_000), "1.3 GB");
+        assert_eq!(format_cpu(0.31), "0.3%");
+        assert_eq!(format_cpu(57.4), "57%");
+    }
+
+    #[test]
     fn uptimes() {
         // 2026-12-20T10:00:00Z
         let start = 1_797_760_800;
@@ -3120,6 +3311,7 @@ mod render_tests {
             },
             identity: None,
             status: Status::Missing,
+            usage: None,
         };
         let channel = |id: &str, name: &str, kind| Channel {
             id: id.into(),
@@ -3138,7 +3330,10 @@ mod render_tests {
                 channel("11", "general", 0),
                 channel("12", "bug-reports", 15),
                 channel("13", "Tickets", 4),
-            ],
+            ]
+            .into_iter()
+            .chain((0..20).map(|n| channel(&format!("3{n}"), &format!("channel-{n}"), 0)))
+            .collect(),
             roles: vec![Role {
                 id: "20".into(),
                 name: "Player".into(),
@@ -3166,9 +3361,45 @@ mod render_tests {
             ..Default::default()
         });
         let dir = std::env::var("PREVIEW_DIR").ok();
+        let running = BotView {
+            status: Status::Running {
+                since: Some("2026-12-20T10:00:00Z".into()),
+                health: None,
+            },
+            usage: Some(crate::docker::Usage {
+                cpu_percent: Some(1.4),
+                memory_bytes: Some(48_000_000),
+                memory_limit: Some(2_000_000_000),
+                container_bytes: Some(12_000_000),
+                data_bytes: Some(3_400_000),
+            }),
+            def: bot.def.clone(),
+            identity: None,
+        };
+        let session = Session::for_tests(true);
+        let overview = bot_overview(
+            &session,
+            &running,
+            &dc_core::settings::BotSettings::default(),
+            None,
+            None,
+        )
+        .into_string();
+        assert!(
+            overview.contains("48.0 MB") && overview.contains("15.4 MB"),
+            "{overview}"
+        );
+        let dashboard =
+            dashboard(&session, std::slice::from_ref(&running), &[], None).into_string();
+        assert!(dashboard.contains("RAM"));
+        if let Some(dir) = &dir {
+            std::fs::write(format!("{dir}/overview.html"), overview).unwrap();
+            std::fs::write(format!("{dir}/dashboard.html"), dashboard).unwrap();
+        }
         for admin in [true, false] {
             let session = Session::for_tests(admin);
-            for (module, _) in crate::guilds::MODULES {
+            let extra = [(BACKUP, "")];
+            for (module, _) in crate::guilds::MODULES.iter().chain(&extra) {
                 let page = guild_config(&session, &bot, &context, &config, module, None, None)
                     .into_string();
                 assert!(page.contains("<form"), "{module}");

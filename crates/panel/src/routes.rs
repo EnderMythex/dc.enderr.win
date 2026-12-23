@@ -30,6 +30,8 @@ pub struct BotView {
     pub def: BotDef,
     pub identity: Option<DiscordUser>,
     pub status: Status,
+    /// Processor, memory and disk (last measure; none before the first).
+    pub usage: Option<crate::docker::Usage>,
 }
 
 impl BotView {
@@ -39,10 +41,12 @@ impl BotView {
             state.discord.bot_identity(token.as_deref()),
             state.docker.status(&def),
         );
+        let usage = state.docker.usage_cached(&def);
         Self {
             def,
             identity,
             status,
+            usage,
         }
     }
 }
@@ -209,7 +213,11 @@ pub async fn bot_overview(
 ) -> Page {
     let def = owned_bot(&state, &session, &slug).await?;
     let settings = BotSettings::load(&def.dir)?;
-    let bot = BotView::load(&state, def).await;
+    let mut bot = BotView::load(&state, def).await;
+    if bot.usage.is_none() {
+        // First visit: measured now (a second or two).
+        bot.usage = state.docker.usage(&bot.def).await;
+    }
     Ok(views::bot_overview(&session, &bot, &settings, flash.text(), None).into_response())
 }
 

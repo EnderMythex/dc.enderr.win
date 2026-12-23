@@ -11,6 +11,17 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-23-parts-usage-presets",
+        date: "2026-12-23",
+        title: "Sub-menus, bot resources, presets",
+        items: &[
+            "Welcome, Tickets and Levels are split into parts listed under them in the side menu; one part shows at a time.",
+            "Long lists of channels or roles get a search field.",
+            "Each bot's overview shows its processor, memory (RAM) and storage use; the dashboard cards show them too.",
+            "Backup → Presets: Security bot, Community bot, Support bot and Game server bot set up the matching features in one go, after reviewing every change.",
+        ],
+    },
+    Entry {
         id: "2026-12-23-map-rows-previews",
         date: "2026-12-23",
         title: "/map for Rust, easier link editors, more previews",

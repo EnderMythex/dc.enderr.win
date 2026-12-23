@@ -7,14 +7,21 @@
 //! A bot's container is looked up by the name in `bot.toml`, then by its
 //! label: platforms such as Coolify give containers their own names.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use bollard::{
     Docker,
     errors::Error,
+    models::ContainerStatsResponse,
     models::{ContainerStateStatusEnum as State, HealthStatusEnum as Health},
     query_parameters::{
-        ListContainersOptions, LogsOptions, RestartContainerOptions, StopContainerOptions,
+        InspectContainerOptions, ListContainersOptions, LogsOptions, RestartContainerOptions,
+        StatsOptions, StopContainerOptions,
     },
 };
 use dc_core::registry::{BotDef, CONTAINER_LABEL};
@@ -95,16 +102,36 @@ pub struct LogLine {
     pub text: String,
 }
 
+/// What a bot uses: processor, memory and disk.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Usage {
+    /// Percent of one processor core (100 = a full core).
+    pub cpu_percent: Option<f64>,
+    pub memory_bytes: Option<u64>,
+    /// Memory limit of the container, or the machine's memory.
+    pub memory_limit: Option<u64>,
+    /// Files written in the container itself (its writable layer).
+    pub container_bytes: Option<u64>,
+    /// The bot folder: settings, database, pictures.
+    pub data_bytes: Option<u64>,
+}
+
+/// Usage is measured again after this long.
+const USAGE_FRESH: Duration = Duration::from_secs(45);
+const USAGE_TIMEOUT: Duration = Duration::from_secs(6);
+
 #[derive(Clone)]
-pub struct DockerClient(Option<Docker>);
+pub struct DockerClient(Option<Docker>, UsageCache);
+
+type UsageCache = Arc<Mutex<HashMap<String, (Instant, Usage)>>>;
 
 impl DockerClient {
     pub fn connect() -> Self {
         match Docker::connect_with_local_defaults() {
-            Ok(docker) => Self(Some(docker)),
+            Ok(docker) => Self(Some(docker), UsageCache::default()),
             Err(error) => {
                 tracing::warn!(%error, "Docker client unavailable, bot control disabled");
-                Self(None)
+                Self(None, UsageCache::default())
             }
         }
     }
@@ -244,6 +271,85 @@ impl DockerClient {
         }
     }
 
+    /// The last measure of a bot's usage, right away; a new one is taken in
+    /// the background when it is old (pages never wait for Docker).
+    pub fn usage_cached(&self, bot: &BotDef) -> Option<Usage> {
+        let cached = self.1.lock().unwrap().get(&bot.slug).cloned();
+        let stale = cached
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() > USAGE_FRESH);
+        if stale && self.0.is_some() {
+            // Marked as measured now, so one refresh runs at a time.
+            {
+                let mut cache = self.1.lock().unwrap();
+                let entry = cache
+                    .entry(bot.slug.clone())
+                    .or_insert_with(|| (Instant::now(), Usage::default()));
+                entry.0 = Instant::now();
+            }
+            let (client, bot) = (self.clone(), bot.clone());
+            tokio::spawn(async move {
+                if let Some(usage) = client.measure(&bot).await {
+                    client
+                        .1
+                        .lock()
+                        .unwrap()
+                        .insert(bot.slug.clone(), (Instant::now(), usage));
+                }
+            });
+        }
+        cached
+            .map(|(_, usage)| usage)
+            .filter(|usage| *usage != Usage::default())
+    }
+
+    /// Measures a bot's usage now (a second or two: Docker samples the
+    /// processor twice).
+    pub async fn usage(&self, bot: &BotDef) -> Option<Usage> {
+        let usage = self.measure(bot).await?;
+        self.1
+            .lock()
+            .unwrap()
+            .insert(bot.slug.clone(), (Instant::now(), usage.clone()));
+        Some(usage)
+    }
+
+    async fn measure(&self, bot: &BotDef) -> Option<Usage> {
+        let docker = self.0.as_ref()?;
+        let data = tokio::task::spawn_blocking({
+            let dir = bot.dir.clone();
+            move || folder_size(&dir)
+        });
+        let (id, status) = self.locate(bot).await;
+        let mut usage = Usage {
+            data_bytes: data.await.ok(),
+            ..Usage::default()
+        };
+        let Some(id) = id.filter(|_| status.is_controllable()) else {
+            return Some(usage);
+        };
+        let stats = async {
+            let options = StatsOptions {
+                stream: false,
+                one_shot: false,
+            };
+            docker.stats(&id, Some(options)).next().await
+        };
+        let size = docker.inspect_container(&id, Some(InspectContainerOptions { size: true }));
+        let (stats, size) = tokio::join!(
+            tokio::time::timeout(USAGE_TIMEOUT, stats),
+            tokio::time::timeout(USAGE_TIMEOUT, size)
+        );
+        if let Ok(Some(Ok(stats))) = stats {
+            usage.cpu_percent = cpu_percent(&stats);
+            (usage.memory_bytes, usage.memory_limit) = memory(&stats);
+        }
+        if let Ok(Ok(info)) = size {
+            usage.container_bytes = info.size_rw.and_then(|bytes| u64::try_from(bytes).ok());
+        }
+        Some(usage)
+    }
+
     /// Last lines of the container output (stdout and stderr).
     pub async fn logs(&self, bot: &BotDef) -> Result<Vec<LogLine>, ActionError> {
         let docker = self.0.as_ref().ok_or(ActionError::Unavailable)?;
@@ -352,5 +458,85 @@ mod tests {
         assert!(Status::Restarting.can_stop());
         assert!(!Status::Missing.is_controllable());
         assert!(!Status::Unmanaged.can_start());
+    }
+}
+
+/// Processor use between Docker's two samples, in percent of one core.
+fn cpu_percent(stats: &ContainerStatsResponse) -> Option<f64> {
+    let now = stats.cpu_stats.as_ref()?;
+    let before = stats.precpu_stats.as_ref()?;
+    let used = now.cpu_usage.as_ref()?.total_usage? as f64
+        - before.cpu_usage.as_ref()?.total_usage? as f64;
+    let system = now.system_cpu_usage? as f64 - before.system_cpu_usage? as f64;
+    let cores = f64::from(now.online_cpus.unwrap_or(1).max(1));
+    (system > 0.0 && used >= 0.0).then(|| used / system * cores * 100.0)
+}
+
+/// Memory in use (without the file cache, as `docker stats` shows it) and
+/// the limit.
+fn memory(stats: &ContainerStatsResponse) -> (Option<u64>, Option<u64>) {
+    let Some(memory) = &stats.memory_stats else {
+        return (None, None);
+    };
+    let cache = memory.stats.as_ref().and_then(|stats| {
+        stats
+            .get("inactive_file")
+            .or_else(|| stats.get("total_inactive_file"))
+            .or_else(|| stats.get("cache"))
+            .copied()
+    });
+    let used = memory
+        .usage
+        .map(|usage| usage.saturating_sub(cache.unwrap_or(0)));
+    (used, memory.limit.filter(|limit| *limit > 0))
+}
+
+/// Size of a folder and everything in it (links are not followed).
+fn folder_size(dir: &Path) -> u64 {
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > 200_000 {
+                return total;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    #[test]
+    fn computes_usage() {
+        let stats: ContainerStatsResponse = serde_json::from_value(serde_json::json!({
+            "cpu_stats": { "cpu_usage": { "total_usage": 3_000_000u64 }, "system_cpu_usage": 200_000_000u64, "online_cpus": 4 },
+            "precpu_stats": { "cpu_usage": { "total_usage": 1_000_000u64 }, "system_cpu_usage": 100_000_000u64 },
+            "memory_stats": { "usage": 60_000_000u64, "limit": 1_000_000_000u64, "stats": { "inactive_file": 10_000_000u64 } }
+        }))
+        .unwrap();
+        let cpu = cpu_percent(&stats).unwrap();
+        assert!((cpu - 8.0).abs() < 1e-9, "{cpu}");
+        assert_eq!(memory(&stats), (Some(50_000_000), Some(1_000_000_000)));
+
+        let dir = std::env::temp_dir().join(format!("dc-size-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a"), [0u8; 10]).unwrap();
+        std::fs::write(dir.join("sub/b"), [0u8; 5]).unwrap();
+        assert_eq!(folder_size(&dir), 15);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
