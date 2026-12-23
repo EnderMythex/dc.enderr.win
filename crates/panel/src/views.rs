@@ -165,6 +165,60 @@ fn format_started(rfc3339: &str) -> Option<String> {
         .then(|| format!("{} UTC", short.replace('T', " ")))
 }
 
+/// Seconds since an RFC 3339 time from Docker ("2026-11-11T10:12:33.12Z").
+fn seconds_since(rfc3339: &str, now: i64) -> Option<i64> {
+    let b = rfc3339.as_bytes();
+    if b.len() < 19 || b[10] != b'T' {
+        return None;
+    }
+    let num = |range: std::ops::Range<usize>| rfc3339.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hour, minute, second) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    if year < 1970 {
+        return None;
+    }
+    let date = time::Date::from_calendar_date(
+        year as i32,
+        time::Month::try_from(month as u8).ok()?,
+        day as u8,
+    )
+    .ok()?;
+    let started = date
+        .with_hms(hour as u8, minute as u8, second as u8)
+        .ok()?
+        .assume_utc()
+        .unix_timestamp();
+    Some((now - started).max(0))
+}
+
+/// "3d 4h", "2h 15m", "12m", "less than a minute".
+fn format_uptime(seconds: i64) -> String {
+    let (days, hours, minutes) = (
+        seconds / 86_400,
+        seconds % 86_400 / 3600,
+        seconds % 3600 / 60,
+    );
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        format!("{hours}h {minutes}m")
+    } else if minutes > 0 {
+        format!("{minutes}m")
+    } else {
+        "less than a minute".to_owned()
+    }
+}
+
+/// How long a running bot has been online.
+fn online_for(status: &Status) -> Option<String> {
+    match status {
+        Status::Running {
+            since: Some(since), ..
+        } => seconds_since(since, dc_core::now()).map(format_uptime),
+        _ => None,
+    }
+}
+
 fn presence_label(value: &str) -> &'static str {
     match value {
         "online" => "Online",
@@ -454,9 +508,10 @@ pub fn dashboard(
     let head = html! {
         p.eyebrow { "Dashboard" }
         h1 { "Your bots" }
-        p.muted {
-            (bots.len()) @if bots.len() == 1 { " bot" } @else { " bots" }
-            " · " (online) " online"
+        div.dash-stats {
+            div.dash-stat { span.dash-stat-value { (bots.len()) } span.dash-stat-label { @if bots.len() == 1 { "Bot" } @else { "Bots" } } }
+            div.dash-stat.ok { span.dash-stat-value { (online) } span.dash-stat-label { "Online" } }
+            div.dash-stat.off[bots.len() > online] { span.dash-stat-value { (bots.len() - online) } span.dash-stat-label { "Offline" } }
         }
     };
     let body = html! {
@@ -476,20 +531,37 @@ pub fn dashboard(
                 p.mono.muted { "Your Discord id: " (session.user.id) }
             }
         } @else {
-            // One line per bot: picture, name, description, state.
-            div.card.bot-list {
+            // One card per bot: the whole card opens it, the links below
+            // go straight to a tab.
+            div.bot-grid {
                 @for bot in bots {
-                    a.bot-row href={ "/bots/" (bot.def.slug) } {
-                        img.avatar src=(bot_avatar(bot)) alt="" width="40" height="40";
-                        div.bot-row-name {
-                            span.bot-name { (bot.def.name) }
-                            span.mono.muted { (bot.def.slug) }
+                    @let base = format!("/bots/{}", bot.def.slug);
+                    article.bot-card {
+                        div.bot-card-top {
+                            img.avatar src=(bot_avatar(bot)) alt="" width="48" height="48";
+                            div.bot-card-title {
+                                a.bot-card-link href=(base) { (bot.def.name) }
+                                span.mono.muted { (bot.def.slug) }
+                            }
+                            (badge(&bot.status))
                         }
-                        span.bot-row-desc.muted {
+                        p.bot-card-desc {
                             @if let Some(description) = &bot.def.description { (description) }
                         }
-                        (badge(&bot.status))
-                        span.chevron { (icon(ICON_ARROW)) }
+                        div.bot-card-foot {
+                            span.bot-card-uptime {
+                                @if let Some(uptime) = online_for(&bot.status) {
+                                    "Online for " strong { (uptime) }
+                                } @else {
+                                    (status_label(&bot.status).0)
+                                }
+                            }
+                            nav.bot-card-tabs aria-label={ (bot.def.name) " sections" } {
+                                a href={ (base) "/servers" } { "Servers" }
+                                a href={ (base) "/logs" } { "Logs" }
+                                a href={ (base) "/settings" } { "Settings" }
+                            }
+                        }
                     }
                 }
             }
@@ -622,6 +694,9 @@ pub fn bot_overview(
             h2 { "Details" }
             dl.details {
                 div { dt { "Status" } dd { (status_label(status).0) } }
+                @if let Some(uptime) = online_for(status) {
+                    div { dt { "Online for" } dd { (uptime) } }
+                }
                 @if let Status::Running { since: Some(since), .. } = status
                     && let Some(started) = format_started(since) {
                     div { dt { "Running since" } dd { (started) } }
@@ -1260,14 +1335,15 @@ fn look_fields(look: &dc_core::guild::Look, banner: bool) -> Markup {
     }
 }
 
-/// GitHub works without a token, but checks less often.
-fn github_token_hint(bot: &BotView) -> Markup {
+/// GitHub works without a token, but checks less often. Only panel admins,
+/// who can set the token, are told.
+fn github_token_hint(bot: &BotView, is_admin: bool) -> Markup {
     let key = format!(
         "GITHUB_TOKEN_{}",
         bot.def.slug.to_uppercase().replace('-', "_")
     );
     html! {
-        @if !has_secret(bot, "GITHUB_TOKEN") {
+        @if is_admin && !has_secret(bot, "GITHUB_TOKEN") {
             div.notice role="status" {
                 "Without " code { (key) } " (a GitHub token with no permission) GitHub allows 60 requests per hour: "
                 "the bot then checks every 10 to 15 minutes instead of every 1 to 2."
@@ -1276,16 +1352,24 @@ fn github_token_hint(bot: &BotView) -> Markup {
     }
 }
 
-fn missing_secret(what: &str, keys: &str) -> Markup {
+/// A feature that needs a key set on the server. Panel admins get the
+/// variable to set; bot owners, who cannot set it, are told whom to ask.
+fn missing_secret(what: &str, keys: &str, is_admin: bool) -> Markup {
     html! {
         div.notice.warn role="status" {
-            (what) " needs " code { (keys) } " in the bot's settings on the server (Coolify "
-            "environment variables). Until then it stays off, even when enabled here."
+            @if is_admin {
+                (what) " needs " code { (keys) } " in the bot's settings on the server (Coolify "
+                "environment variables). Until then it stays off, even when enabled here."
+            } @else {
+                (what) " is not available on this bot yet: ask your administrator to add it. "
+                "Until then it stays off, even when enabled here."
+            }
         }
     }
 }
 
 fn guild_fields(
+    is_admin: bool,
     module: &str,
     bot: &BotView,
     context: &GuildContext,
@@ -1472,7 +1556,7 @@ fn guild_fields(
                 (switch("insider", "Block the \"insider\" scam pitch", "The recurring \"new to crypto? join an insider, text me\" message, even reworded. Deleted, author banned. Also: the same message posted in 3 channels within 15 minutes is removed everywhere and its author timed out for a day.", rules.insider))
                 (switch("images", "Check pictures with AI", "Recruiting ads such as \"I make 10 people rich, DM me on Telegram\" are deleted and their author banned. A ban needs both a promise of gains and an invitation to get in touch, written in the picture.", rules.images))
                 @if rules.images && !has_secret(bot, "GEMINI_API_KEY") {
-                    (missing_secret("Checking pictures", &format!("GEMINI_API_KEY_{}", bot.def.slug.to_uppercase().replace('-', "_"))))
+                    (missing_secret("Checking pictures", &format!("GEMINI_API_KEY_{}", bot.def.slug.to_uppercase().replace('-', "_")), is_admin))
                 }
                 (switch("new_member_ca", "Block token addresses from new members", "A memecoin contract address (CA) posted by a member who joined recently, on any chain (Solana, Ethereum, Base, BSC, Arbitrum, Tron, TON, Sui…): the message is deleted, the member is timed out briefly and gets a private message explaining why. Wallet addresses are allowed: the bot asks Solana and DexScreener whether the address is a token.", rules.blocks_new_member_ca(&bot.def.packs)))
                 div.field-row {
@@ -1520,7 +1604,7 @@ fn guild_fields(
                 h2 { "AI assistant" }
                 (switch("enabled", "Answer members who mention the bot", "Short answers (1 to 3 sentences) in the language of the question, powered by Gemini.", assistant.enabled))
                 @if !has_secret(bot, "GEMINI_API_KEY") {
-                    (missing_secret("The assistant", &format!("GEMINI_API_KEY_{}", bot.def.slug.to_uppercase().replace('-', "_"))))
+                    (missing_secret("The assistant", &format!("GEMINI_API_KEY_{}", bot.def.slug.to_uppercase().replace('-', "_")), is_admin))
                 }
                 (textarea("context", "What the assistant knows", "Examples of questions and answers, facts about the server, links it may give, rules to follow. Empty: the bot's default knowledge.", &assistant.context, 12, 12000))
                 (checks("channels", "Channels where it answers", "None ticked: everywhere.", &channel_items, &assistant.channels))
@@ -1537,7 +1621,7 @@ fn guild_fields(
                 (switch("enabled", "Announce when streamers go live", "Checked every minute.", twitch.enabled))
                 @if !has_secret(bot, "TWITCH_CLIENT_ID") || !has_secret(bot, "TWITCH_CLIENT_SECRET") {
                     @let slug = bot.def.slug.to_uppercase().replace('-', "_");
-                    (missing_secret("Twitch alerts", &format!("TWITCH_CLIENT_ID_{slug} and TWITCH_CLIENT_SECRET_{slug}")))
+                    (missing_secret("Twitch alerts", &format!("TWITCH_CLIENT_ID_{slug} and TWITCH_CLIENT_SECRET_{slug}"), is_admin))
                 }
                 (channel_select("channel", "Alert channel", "", text_channels(), &twitch.channel))
                 (field("role", "Role mentioned", "Optional, e.g. a \"Twitch alerts\" role members can take in the role panel.", html! {
@@ -1561,7 +1645,7 @@ fn guild_fields(
             html! {
                 h2 { "Release announcements" }
                 (switch("enabled", "Announce new versions", "Each new GitHub release of the repository is posted with its notes, file sizes and download buttons. Checked every 2 minutes.", releases.enabled))
-                (github_token_hint(bot))
+                (github_token_hint(bot, is_admin))
                 (field("repo", "Repository", "owner/name of a public repository, e.g. Misty-MC/Misty.", html! {
                     input #repo type="text" name="repo" value=(releases.repo) maxlength="200" placeholder="owner/name";
                 }))
@@ -1630,7 +1714,7 @@ fn guild_fields(
             html! {
                 h2 { "GitHub activity" }
                 (switch("enabled", "Post the activity of repositories", "Commits, pull requests, issues, stars, forks and tags, with the author's picture. Checked every minute; the first check only records where each repository stands.", feed.enabled))
-                (github_token_hint(bot))
+                (github_token_hint(bot, is_admin))
                 (channel_select("channel", "Channel", "", text_channels(), &feed.channel))
                 (textarea("repos", "Repositories", "Public repositories, one per line (10 at most): owner/name or their GitHub link.", &feed.repos.join("\n"), 4, 2000))
                 (checks("events", "What to post", "", &items, &feed.events))
@@ -2587,7 +2671,7 @@ pub fn guild_config(
         } @else {
             form.card.form method="post" action={ (base) "/" (module) } data-track {
                 (csrf_field(session))
-                (guild_fields(module, bot, context, config))
+                (guild_fields(session.is_admin, module, bot, context, config))
                 div.form-actions {
                     button.btn.primary type="submit" { "Save" }
                 }
@@ -2738,5 +2822,27 @@ mod tests {
     fn avatars() {
         assert!(default_avatar("music").contains("/embed/avatars/"));
         assert!(avatar_url("1", Some("abc")).ends_with("/avatars/1/abc.png?size=128"));
+    }
+}
+
+#[cfg(test)]
+mod uptime_tests {
+    use super::*;
+
+    #[test]
+    fn uptimes() {
+        // 2026-12-20T10:00:00Z
+        let start = 1_797_760_800;
+        assert_eq!(
+            seconds_since("2026-12-20T10:00:00.123456789Z", start),
+            Some(0)
+        );
+        assert_eq!(seconds_since("2026-12-20T10:00:00Z", start + 90), Some(90));
+        assert_eq!(seconds_since("0001-01-01T00:00:00Z", start), None);
+        assert_eq!(seconds_since("garbage", start), None);
+        assert_eq!(format_uptime(30), "less than a minute");
+        assert_eq!(format_uptime(12 * 60), "12m");
+        assert_eq!(format_uptime(2 * 3600 + 15 * 60), "2h 15m");
+        assert_eq!(format_uptime(3 * 86_400 + 4 * 3600 + 59), "3d 4h");
     }
 }
