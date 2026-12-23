@@ -32,6 +32,8 @@ pub struct BotView {
     pub status: Status,
     /// Processor, memory and disk (last measure; none before the first).
     pub usage: Option<crate::docker::Usage>,
+    pub limits: crate::limits::Limits,
+    pub limit_report: crate::docker::LimitReport,
 }
 
 impl BotView {
@@ -42,11 +44,15 @@ impl BotView {
             state.docker.status(&def),
         );
         let usage = state.docker.usage_cached(&def);
+        let limits = crate::limits::Limits::load(&def.dir);
+        let limit_report = state.docker.limit_report(&def);
         Self {
             def,
             identity,
             status,
             usage,
+            limits,
+            limit_report,
         }
     }
 }
@@ -860,6 +866,49 @@ pub async fn background_preview(
         (header::CACHE_CONTROL, "no-store"),
     ];
     Ok((headers, png).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct LimitsForm {
+    csrf: String,
+    memory_mb: String,
+    cpu_percent: String,
+    disk_mb: String,
+}
+
+/// POST /bots/{slug}/limits — panel admins only.
+pub async fn save_limits(
+    State(state): State<AppState>,
+    session: Session,
+    Path(slug): Path<String>,
+    Form(form): Form<LimitsForm>,
+) -> Page {
+    session.check_csrf(&form.csrf)?;
+    if !session.is_admin {
+        return Err(AppError::NotFound);
+    }
+    let def = owned_bot(&state, &session, &slug).await?;
+    let number = |text: &str| text.trim().parse::<u32>().ok();
+    let current = crate::limits::Limits::load(&def.dir);
+    let limits = crate::limits::Limits {
+        memory_mb: number(&form.memory_mb).unwrap_or(current.memory_mb),
+        cpu_percent: number(&form.cpu_percent).unwrap_or(current.cpu_percent),
+        disk_mb: number(&form.disk_mb).unwrap_or(current.disk_mb),
+    }
+    .clamped();
+    limits.save(&def.dir)?;
+    state.docker.apply_limits(&def, &limits).await;
+    tracing::warn!(
+        user = %session.user.id, bot = %def.slug,
+        memory_mb = limits.memory_mb, cpu = limits.cpu_percent, disk_mb = limits.disk_mb,
+        "limits changed"
+    );
+    let action = format!(
+        "Limits set to {} MB memory, {}% processor, {} MB disk",
+        limits.memory_mb, limits.cpu_percent, limits.disk_mb
+    );
+    crate::audit::record(&state, &session, &def.slug, action).await;
+    Ok(Redirect::to(&format!("/bots/{}?m=limits", def.slug)).into_response())
 }
 
 #[derive(Deserialize)]

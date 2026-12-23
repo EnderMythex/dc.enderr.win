@@ -919,3 +919,5 @@ html.loading { cursor: progress; }
 .side-sublink:hover { color: var(--text); background: var(--hover-bg); }
 .side-sublink.active { color: var(--strong); font-weight: 500; }
 .checks-filter { width: 100%; margin-bottom: 8px; }
+.warn-text { color: var(--warn); }
+.limits-form { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }

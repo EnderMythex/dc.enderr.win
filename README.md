@@ -58,6 +58,11 @@ with their Discord account — and the bot itself. 100 % Rust monorepo.
 - A bot's overview shows its **resources**: processor, memory and storage
   (container writable layer plus the bot folder), measured from Docker about
   every minute; the dashboard cards show them too.
+- Each bot has **limits** (default 100 MB memory, 25% of a core, 250 MB disk),
+  stored in `bots/<slug>/limits.json` and changed by panel admins on the
+  overview. The panel applies memory and processor with `docker update` and
+  again every minute (a redeployed container starts without them); the disk
+  limit is a warning.
 - The panel only touches containers labelled `win.enderr.dc.bot=<slug>`.
 
 ## The bot
