@@ -690,7 +690,13 @@ fn resources(bot: &BotView) -> Markup {
     html! {
         section.card {
             h2 { "Resources" }
-            p.muted { "Measured from Docker about every minute. Reload the page for newer numbers." }
+            p.muted {
+                @if bot.usage.is_some() {
+                    "Measured from Docker about every minute (disk every 15 minutes). Reload the page for newer numbers."
+                } @else {
+                    "Being measured: reload the page in a few seconds."
+                }
+            }
             div.usage-grid {
                 div.usage-tile {
                     span.usage-label { "Processor" }
