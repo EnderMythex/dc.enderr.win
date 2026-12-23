@@ -34,7 +34,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            memory_mb: 100,
+            memory_mb: 200,
             cpu_percent: 25,
             disk_mb: 250,
         }
@@ -118,7 +118,7 @@ mod tests {
             (32, 800, 300)
         );
         assert_eq!(Limits::default().nano_cpus(), 250_000_000);
-        assert_eq!(Limits::default().memory_bytes(), 100 * 1024 * 1024);
+        assert_eq!(Limits::default().memory_bytes(), 200 * 1024 * 1024);
         fs::write(dir.join(FILE_NAME), "not json").unwrap();
         assert_eq!(Limits::load(&dir), Limits::default());
         fs::remove_dir_all(&dir).unwrap();

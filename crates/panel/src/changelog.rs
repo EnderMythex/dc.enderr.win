@@ -15,7 +15,7 @@ pub const ENTRIES: &[Entry] = &[
         date: "2026-12-23",
         title: "Resource limits per bot",
         items: &[
-            "Each bot has limits: 100 MB of memory, 25% of a processor core and 250 MB of disk by default. Memory and processor are enforced by Docker; going over the disk limit shows a warning.",
+            "Each bot has limits: 200 MB of memory, 25% of a processor core and 250 MB of disk by default. Memory and processor are enforced by Docker; going over the disk limit shows a warning.",
             "The overview shows the use against each limit. Bot owners ask an administrator for more; panel admins change the limits right there.",
             "The site loads faster: resources are measured in the background, one bot at a time.",
         ],

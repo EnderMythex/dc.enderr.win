@@ -3440,7 +3440,7 @@ mod render_tests {
         )
         .into_string();
         assert!(
-            overview.contains("45.8 MB") && overview.contains("Limit: 100 MB"),
+            overview.contains("45.8 MB") && overview.contains("Limit: 200 MB"),
             "{overview}"
         );
         assert!(overview.contains("Save the limits"));
