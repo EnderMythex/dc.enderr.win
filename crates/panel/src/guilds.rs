@@ -1064,6 +1064,47 @@ pub async fn import(
 }
 
 #[derive(Deserialize)]
+pub struct PresetForm {
+    csrf: String,
+    preset: String,
+}
+
+/// POST .../preset — ready-made settings, shown in the import review
+/// before anything is saved.
+pub async fn preset(
+    State(state): State<AppState>,
+    session: Session,
+    Path((slug, guild_id)): Path<(String, String)>,
+    Form(form): Form<PresetForm>,
+) -> Page {
+    session.check_csrf(&form.csrf)?;
+    let preset = crate::presets::find(&form.preset)
+        .ok_or(AppError::BadRequest("This preset does not exist."))?;
+    let (bot, context, current) = page_data(&state, &session, &slug, &guild_id, BACKUP).await?;
+    let raw = crate::presets::overlay(preset, &current);
+    let (config, sections) = merge_import(&current, &raw, &guild_id)
+        .map_err(|_| AppError::BadRequest("The preset could not be applied."))?;
+    let changes = changes(&current, &config, &sections, &context);
+    if changes.is_empty() {
+        state.notices.put(
+            session.key(),
+            Answer {
+                ok: true,
+                message: format!(
+                    "{}: everything is already set, nothing to change.",
+                    preset.name
+                ),
+            },
+        );
+        let to = format!("/bots/{}/servers/{guild_id}/{BACKUP}", bot.def.slug);
+        return Ok(Redirect::to(&to).into_response());
+    }
+    let unknown = unknown_ids(&config, &context);
+    let page = views::import_review(&session, &bot, &context, &current, &changes, &raw, unknown);
+    Ok(page.into_response())
+}
+
+#[derive(Deserialize)]
 pub struct ResetForm {
     csrf: String,
     confirm: Option<String>,

@@ -52,7 +52,12 @@ with their Discord account — and the bot itself. 100 % Rust monorepo.
   or removes the bot from the server.
 - **Backup** exports a server's settings as a JSON file and imports one back
   (on the same server, another server or another bot). Only the sections in the
-  file are replaced, so a file can carry a single section.
+  file are replaced, so a file can carry a single section. **Presets** below
+  it (Security, Community, Support, Game server bot) turn on the matching
+  features, keeping channels and roles, after the same review.
+- A bot's overview shows its **resources**: processor, memory and storage
+  (container writable layer plus the bot folder), measured from Docker about
+  every minute; the dashboard cards show them too.
 - The panel only touches containers labelled `win.enderr.dc.bot=<slug>`.
 
 ## The bot

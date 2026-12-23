@@ -9,6 +9,7 @@ mod docker;
 mod error;
 mod guilds;
 mod legal;
+mod presets;
 mod ratelimit;
 mod routes;
 mod stats;
@@ -145,6 +146,10 @@ fn app(state: AppState) -> Router {
             post(guilds::import).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route("/bots/{slug}/servers/{guild_id}/leave", post(guilds::leave))
+        .route(
+            "/bots/{slug}/servers/{guild_id}/preset",
+            post(guilds::preset),
+        )
         .route(
             "/bots/{slug}/servers/{guild_id}/preview/{image}",
             get(guilds::preview),

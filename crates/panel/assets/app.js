@@ -5,6 +5,7 @@
 //   (a staff role given to members, a member role trusted as staff);
 // - page changes without a reload for the bot tabs, the server menu and
 //   saving settings: only the page content is swapped;
+// - one sub-part at a time in long sections, and a search above long lists;
 // - Add and Remove buttons for repeatable rows (links, buttons);
 // - previews of Discord messages that follow the form as you type.
 (() => {
@@ -411,6 +412,42 @@
         refresh();
       });
       boxes.forEach((box) => box.addEventListener('change', refresh));
+    });
+
+    // Sub-parts of a long section: one at a time, picked in the side menu.
+    const parts = [...document.querySelectorAll('[data-part]')];
+    if (parts.length > 1) {
+      const links = [...document.querySelectorAll('[data-part-link]')];
+      const show = (id, scroll) => {
+        const target = parts.find((part) => part.dataset.part === id) ?? parts[0];
+        parts.forEach((part) => { part.hidden = part !== target; });
+        links.forEach((link) => link.classList.toggle('active', link.dataset.partLink === target.dataset.part));
+        if (scroll) target.closest('form')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      };
+      links.forEach((link) => link.addEventListener('click', (event) => {
+        event.preventDefault();
+        history.replaceState(history.state, '', `#part-${link.dataset.partLink}`);
+        show(link.dataset.partLink, true);
+      }));
+      // A required field left empty in a hidden part: show that part.
+      parts.forEach((part) => part.addEventListener('invalid', () => show(part.dataset.part, false), true));
+      show(location.hash.replace('#part-', ''), false);
+    }
+
+    // Long lists of boxes: a search field above them.
+    document.querySelectorAll('.checks-list').forEach((list) => {
+      const boxes = [...list.querySelectorAll('label.check')];
+      if (boxes.length < 13) return;
+      const search = $('input', 'checks-filter');
+      search.type = 'search';
+      search.placeholder = `Search ${boxes.length} items…`;
+      search.setAttribute('aria-label', 'Search the list');
+      search.addEventListener('input', () => {
+        const wanted = search.value.trim().toLowerCase();
+        boxes.forEach((box) => { box.hidden = wanted !== '' && !box.textContent.toLowerCase().includes(wanted); });
+      });
+      // No name: not sent with the form, not an unsaved change.
+      list.before(search);
     });
 
     // Repeatable rows: empty rows wait behind the Add button.
