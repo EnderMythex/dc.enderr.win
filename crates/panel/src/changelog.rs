@@ -11,6 +11,16 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-23-dashboard-uptime",
+        date: "2026-12-23",
+        title: "New dashboard, online time",
+        items: &[
+            "The bots page is now cards: counters (bots, online, offline) at the top, then each bot with its state, how long it has been online and quick links to its servers, logs and settings.",
+            "A bot's overview shows \"Online for\" next to \"Running since\".",
+            "Features that need a key on the server now tell bot owners to ask their administrator; only panel admins see the variable to set.",
+        ],
+    },
+    Entry {
         id: "2026-12-22-forum-thread-redirect",
         date: "2026-12-22",
         title: "Forum replies, welcome threads, ticket topics answered with a link",

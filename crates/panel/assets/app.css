@@ -723,6 +723,33 @@ body.activity { display: grid; place-items: center; padding: 24px; }
 .review-arrow { color: var(--muted); }
 .review-after { color: var(--ok); font-weight: 500; }
 @media (max-width: 640px) { .review-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+/* Dashboard: counters, then one card per bot. */
+.dash-stats { display: flex; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+.dash-stat { display: flex; flex-direction: column; gap: 2px; min-width: 96px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.dash-stat-value { font-size: 22px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.dash-stat-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.dash-stat.ok .dash-stat-value { color: var(--ok); }
+.dash-stat.off .dash-stat-value { color: var(--bad); }
+.bot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.bot-card { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); transition: border-color 0.15s, transform 0.15s, background 0.15s; }
+.bot-card:hover { border-color: var(--hover-line); background: var(--surface-2); transform: translateY(-1px); }
+.bot-card-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.bot-card-top .avatar { width: 48px; height: 48px; }
+.bot-card-title { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.bot-card-title > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-card-link { color: var(--strong); font-weight: 600; font-size: 15px; text-decoration: none; }
+/* The whole card opens the bot; the tab links sit above that. */
+.bot-card-link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.bot-card-link:focus-visible { outline: none; }
+.bot-card:has(.bot-card-link:focus-visible) { outline: 2px solid var(--strong); outline-offset: 2px; }
+.bot-card-desc { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 3em; }
+.bot-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 12px; border-top: 1px dashed var(--border); margin-top: auto; }
+.bot-card-uptime { font-size: 12.5px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-card-uptime strong { color: var(--text); font-weight: 600; }
+.bot-card-tabs { position: relative; z-index: 1; display: flex; flex: none; gap: 2px; margin-right: -6px; }
+.bot-card-tabs a { padding: 4px 6px; border-radius: 6px; font-size: 12.5px; color: var(--muted); text-decoration: none; }
+.bot-card-tabs a:hover { color: var(--text); background: var(--hover-bg); }
+@media (prefers-reduced-motion: reduce) { .bot-card { transition: none; } .bot-card:hover { transform: none; } }
 .bot-list { display: flex; flex-direction: column; padding: 6px; }
 .bot-row { display: flex; align-items: center; gap: 16px; padding: 12px 14px; border-radius: 10px; color: inherit; text-decoration: none; transition: background 0.12s; }
 .bot-row + .bot-row { border-top: 1px solid var(--border); border-top-left-radius: 0; border-top-right-radius: 0; }
