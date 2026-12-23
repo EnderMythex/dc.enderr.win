@@ -11,6 +11,18 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-23-map-rows-previews",
+        date: "2026-12-23",
+        title: "/map for Rust, easier link editors, more previews",
+        items: &[
+            "New /map command: the map of a Rust server, its size and seed read from the server (or typed in Game servers → Map), with the picture from RustMaps when the bot has a RUSTMAPS_API_KEY.",
+            "Tickets: the topic menu empties after each pick, so the same topic can be picked again.",
+            "Topics answered with a link are now rows (topic, link, message) with Add and Remove buttons, like the welcome DM buttons.",
+            "Forum replies: buttons under the answer, a clearer message when the server has no forum yet, and a preview of the post and the answer that follows what you type.",
+            "New previews: ticket topics answered with a link, the welcome thread, Link lock, Anti-scam, AutoMod, AI assistant and /map.",
+        ],
+    },
+    Entry {
         id: "2026-12-23-dashboard-uptime",
         date: "2026-12-23",
         title: "New dashboard, online time",

@@ -45,6 +45,21 @@ pub struct Session {
 }
 
 impl Session {
+    #[cfg(test)]
+    pub fn for_tests(is_admin: bool) -> Self {
+        Self {
+            user: User {
+                id: "1".into(),
+                username: "tester".into(),
+                global_name: Some("Tester".into()),
+                avatar: None,
+            },
+            csrf: "csrf".into(),
+            is_admin,
+            id_hash: String::new(),
+        }
+    }
+
     /// Identifies this session server-side (never sent to the browser).
     pub fn key(&self) -> &str {
         &self.id_hash

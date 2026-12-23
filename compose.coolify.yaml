@@ -16,6 +16,7 @@
 #   TWITCH_CLIENT_ID_<SLUG>       optional, Twitch alerts
 #   TWITCH_CLIENT_SECRET_<SLUG>   optional, Twitch alerts
 #   GITHUB_TOKEN_<SLUG>           optional, more GitHub requests per hour
+#   RUSTMAPS_API_KEY_<SLUG>       optional, map pictures for /map (rustmaps.com)
 #
 # Adding a bot: copy the `bot-rust` service, replace "rust" / "RUST" with the
 # new folder name, and add its lines to the panel too.
@@ -51,6 +52,7 @@ services:
       TWITCH_CLIENT_ID_SANG: ${TWITCH_CLIENT_ID_SANG:-}
       TWITCH_CLIENT_SECRET_SANG: ${TWITCH_CLIENT_SECRET_SANG:-}
       GITHUB_TOKEN_SANG: ${GITHUB_TOKEN_SANG:-}
+      RUSTMAPS_API_KEY_SANG: ${RUSTMAPS_API_KEY_SANG:-}
       DISCORD_TOKEN_ELYZIUM: ${DISCORD_TOKEN_ELYZIUM:?}
       DISCORD_CLIENT_SECRET_ELYZIUM: ${DISCORD_CLIENT_SECRET_ELYZIUM:-}
       OWNERS_ELYZIUM: ${OWNERS_ELYZIUM:-}
@@ -58,6 +60,7 @@ services:
       TWITCH_CLIENT_ID_ELYZIUM: ${TWITCH_CLIENT_ID_ELYZIUM:-}
       TWITCH_CLIENT_SECRET_ELYZIUM: ${TWITCH_CLIENT_SECRET_ELYZIUM:-}
       GITHUB_TOKEN_ELYZIUM: ${GITHUB_TOKEN_ELYZIUM:-}
+      RUSTMAPS_API_KEY_ELYZIUM: ${RUSTMAPS_API_KEY_ELYZIUM:-}
       DISCORD_TOKEN_SCANLINE: ${DISCORD_TOKEN_SCANLINE:?}
       DISCORD_CLIENT_SECRET_SCANLINE: ${DISCORD_CLIENT_SECRET_SCANLINE:-}
       OWNERS_SCANLINE: ${OWNERS_SCANLINE:-}
@@ -65,6 +68,7 @@ services:
       TWITCH_CLIENT_ID_SCANLINE: ${TWITCH_CLIENT_ID_SCANLINE:-}
       TWITCH_CLIENT_SECRET_SCANLINE: ${TWITCH_CLIENT_SECRET_SCANLINE:-}
       GITHUB_TOKEN_SCANLINE: ${GITHUB_TOKEN_SCANLINE:-}
+      RUSTMAPS_API_KEY_SCANLINE: ${RUSTMAPS_API_KEY_SCANLINE:-}
       DISCORD_TOKEN_MISTY: ${DISCORD_TOKEN_MISTY:?}
       DISCORD_CLIENT_SECRET_MISTY: ${DISCORD_CLIENT_SECRET_MISTY:-}
       OWNERS_MISTY: ${OWNERS_MISTY:-}
@@ -72,6 +76,7 @@ services:
       TWITCH_CLIENT_ID_MISTY: ${TWITCH_CLIENT_ID_MISTY:-}
       TWITCH_CLIENT_SECRET_MISTY: ${TWITCH_CLIENT_SECRET_MISTY:-}
       GITHUB_TOKEN_MISTY: ${GITHUB_TOKEN_MISTY:-}
+      RUSTMAPS_API_KEY_MISTY: ${RUSTMAPS_API_KEY_MISTY:-}
       DISCORD_TOKEN_RUST: ${DISCORD_TOKEN_RUST:?}
       DISCORD_CLIENT_SECRET_RUST: ${DISCORD_CLIENT_SECRET_RUST:-}
       OWNERS_RUST: ${OWNERS_RUST:-}
@@ -79,6 +84,7 @@ services:
       TWITCH_CLIENT_ID_RUST: ${TWITCH_CLIENT_ID_RUST:-}
       TWITCH_CLIENT_SECRET_RUST: ${TWITCH_CLIENT_SECRET_RUST:-}
       GITHUB_TOKEN_RUST: ${GITHUB_TOKEN_RUST:-}
+      RUSTMAPS_API_KEY_RUST: ${RUSTMAPS_API_KEY_RUST:-}
     # Lets the non-root panel user use the Docker socket, to start, stop and
     # read the logs of the bots. Value: `stat -c %g /var/run/docker.sock`.
     group_add:
@@ -112,6 +118,7 @@ services:
       # GitHub token with no permission: 5,000 requests per hour instead of 60
       # (https://github.com/settings/personal-access-tokens).
       GITHUB_TOKEN_SANG: ${GITHUB_TOKEN_SANG:-}
+      RUSTMAPS_API_KEY_SANG: ${RUSTMAPS_API_KEY_SANG:-}
       DASHBOARD_URL: ${PUBLIC_URL:-https://dc.enderr.win}/bots/sang
     labels:
       # Required: the panel only controls containers carrying this label.
@@ -137,6 +144,7 @@ services:
       TWITCH_CLIENT_ID_ELYZIUM: ${TWITCH_CLIENT_ID_ELYZIUM:-}
       TWITCH_CLIENT_SECRET_ELYZIUM: ${TWITCH_CLIENT_SECRET_ELYZIUM:-}
       GITHUB_TOKEN_ELYZIUM: ${GITHUB_TOKEN_ELYZIUM:-}
+      RUSTMAPS_API_KEY_ELYZIUM: ${RUSTMAPS_API_KEY_ELYZIUM:-}
       DASHBOARD_URL: ${PUBLIC_URL:-https://dc.enderr.win}/bots/elyzium
     labels:
       win.enderr.dc.bot: elyzium
@@ -161,6 +169,7 @@ services:
       TWITCH_CLIENT_ID_SCANLINE: ${TWITCH_CLIENT_ID_SCANLINE:-}
       TWITCH_CLIENT_SECRET_SCANLINE: ${TWITCH_CLIENT_SECRET_SCANLINE:-}
       GITHUB_TOKEN_SCANLINE: ${GITHUB_TOKEN_SCANLINE:-}
+      RUSTMAPS_API_KEY_SCANLINE: ${RUSTMAPS_API_KEY_SCANLINE:-}
       DASHBOARD_URL: ${PUBLIC_URL:-https://dc.enderr.win}/bots/scanline
     labels:
       win.enderr.dc.bot: scanline
@@ -185,6 +194,7 @@ services:
       TWITCH_CLIENT_ID_MISTY: ${TWITCH_CLIENT_ID_MISTY:-}
       TWITCH_CLIENT_SECRET_MISTY: ${TWITCH_CLIENT_SECRET_MISTY:-}
       GITHUB_TOKEN_MISTY: ${GITHUB_TOKEN_MISTY:-}
+      RUSTMAPS_API_KEY_MISTY: ${RUSTMAPS_API_KEY_MISTY:-}
       DASHBOARD_URL: ${PUBLIC_URL:-https://dc.enderr.win}/bots/misty
     labels:
       win.enderr.dc.bot: misty
@@ -209,6 +219,7 @@ services:
       TWITCH_CLIENT_ID_RUST: ${TWITCH_CLIENT_ID_RUST:-}
       TWITCH_CLIENT_SECRET_RUST: ${TWITCH_CLIENT_SECRET_RUST:-}
       GITHUB_TOKEN_RUST: ${GITHUB_TOKEN_RUST:-}
+      RUSTMAPS_API_KEY_RUST: ${RUSTMAPS_API_KEY_RUST:-}
       DASHBOARD_URL: ${PUBLIC_URL:-https://dc.enderr.win}/bots/rust
     labels:
       win.enderr.dc.bot: rust

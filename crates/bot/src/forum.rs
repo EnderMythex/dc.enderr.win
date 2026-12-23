@@ -34,7 +34,18 @@ fn answer(config: &GuildConfig, author: &str, title: &str, server: &str) -> Msg 
         .replace("{user}", &format!("<@{author}>"))
         .replace("{title}", &ui::escape(title))
         .replace("{server}", &ui::escape(server));
-    Msg::card(ui::BLUE, vec![ui::text(text)])
+    let mut children = vec![ui::text(text)];
+    if !config.forum.buttons.is_empty() {
+        children.push(ui::row(
+            config
+                .forum
+                .buttons
+                .iter()
+                .map(|button| ui::link_button(&button.label, &button.url))
+                .collect(),
+        ));
+    }
+    Msg::card(ui::BLUE, children)
 }
 
 pub async fn on_thread_create(app: &App, guild_id: &str, thread: &Value) {
@@ -93,5 +104,11 @@ mod tests {
             text.contains("Thanks <@42> for “Crash\\\\_on\\\\_start” on Mistly"),
             "{text}"
         );
+        config.forum.buttons = vec![dc_core::guild::LinkButton {
+            label: "Bug page".into(),
+            url: "https://mistly.cc/bugs".into(),
+        }];
+        let text = answer(&config, "42", "x", "y").payload().to_string();
+        assert!(text.contains("https://mistly.cc/bugs"), "{text}");
     }
 }

@@ -94,6 +94,9 @@ pub async fn open(ctx: &Ctx) {
         .and_then(|index| config.tickets.topics.get(index))
         .cloned()
         .unwrap_or_default();
+    if index.is_some() {
+        reset_menu(ctx, &config);
+    }
     if config.tickets.enabled
         && let (Some(index), Some(redirect)) = (index, config.tickets.redirect_for(&topic))
     {
@@ -101,6 +104,25 @@ pub async fn open(ctx: &Ctx) {
         return ctx.reply(msg).await;
     }
     open_topic(ctx, &config, index, topic).await;
+}
+
+/// Discord keeps the topic picked shown in the panel's menu, and picking
+/// the same topic again then does nothing: the panel is posted again as it
+/// is, which empties the menu.
+fn reset_menu(ctx: &Ctx, config: &GuildConfig) {
+    if ctx.message_id.is_empty() {
+        return;
+    }
+    let app = ctx.app.clone();
+    let (channel, message) = (ctx.channel_id.clone(), ctx.message_id.clone());
+    let msg = panel(config);
+    tokio::spawn(async move {
+        // After the answer, so the form or the reply is not slowed down.
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        if let Err(error) = app.api.edit_message(&channel, &message, &msg).await {
+            tracing::debug!(%error, "resetting the ticket menu failed");
+        }
+    });
 }
 
 /// "Human assistance" under a topic's link: the ticket opens as usual.

@@ -1260,6 +1260,62 @@ fn checks(
     }
 }
 
+/// Repeatable rows (links, buttons…): every row up to `max` is in the
+/// page, saved ones first. With the script, empty rows wait behind an Add
+/// button and each row gets a Remove button; without it they all show.
+fn row_editor(
+    legend: &str,
+    hint: &str,
+    add_label: &str,
+    max: usize,
+    row: impl Fn(usize) -> Markup,
+) -> Markup {
+    html! {
+        fieldset.checks.rows data-rows {
+            legend { (legend) }
+            @if !hint.is_empty() { p.hint { (hint) } }
+            div.rows-list {
+                @for index in 0..max {
+                    div.rows-item data-row {
+                        div.rows-fields { (row(index)) }
+                        button.btn.ghost.rows-remove type="button" data-row-remove aria-label="Remove this row" title="Remove" { "✕" }
+                    }
+                }
+            }
+            button.btn.rows-add type="button" data-row-add { "+ " (add_label) }
+        }
+    }
+}
+
+/// One labelled input of a [`row_editor`] row.
+fn row_input(
+    name: &str,
+    label: &str,
+    value: &str,
+    placeholder: &str,
+    max: u32,
+    kind: &str,
+) -> Markup {
+    html! {
+        label.rows-field {
+            span.label-text { (label) }
+            input type=(kind) name=(name) value=(value) placeholder=(placeholder) maxlength=(max);
+        }
+    }
+}
+
+/// Rows of link buttons (label and https link), named `link_label` and
+/// `link_url`.
+fn link_rows(legend: &str, hint: &str, links: &[dc_core::guild::LinkButton], max: usize) -> Markup {
+    row_editor(legend, hint, "Add a button", max, |index| {
+        let link = links.get(index);
+        html! {
+            (row_input("link_label", "Button text", link.map_or("", |l| l.label.as_str()), "Bug reports", 80, "text"))
+            (row_input("link_url", "Link", link.map_or("", |l| l.url.as_str()), "https://example.com", 512, "url"))
+        }
+    })
+}
+
 fn textarea(name: &str, label: &str, hint: &str, value: &str, rows: u8, max: u32) -> Markup {
     field(
         name,
@@ -1416,7 +1472,7 @@ fn guild_fields(
                 (textarea("dm_text", "Message", "Placeholders: {user}, {server}. Discord formatting works.", &welcome.dm_text, 5, 1800))
                 (textarea("dm_text_en", "English version (optional)", "When filled in, the message gets a language button to switch between the two.", &welcome.dm_text_en, 5, 1800))
                 (switch("dm_safety", "Add the anti-scam tips", "Staff never DMs first, never share your seed phrase, and how to turn off DMs (with a picture).", welcome.dm_safety))
-                (textarea("dm_links", "Link buttons", "Up to 3, one per line: Label | https://link", &welcome.dm_links.iter().map(|l| format!("{} | {}", l.label, l.url)).collect::<Vec<_>>().join("\n"), 3, 1200))
+                (link_rows("Link buttons", "Up to 3 buttons under the private message, each opening a link (https://…).", &welcome.dm_links, dc_core::guild::MAX_DM_LINKS))
             }
         }
         "rules" => {
@@ -1493,7 +1549,43 @@ fn guild_fields(
                 }))
                 (textarea("text", "Panel text", "", &tickets.text, 4, 1800))
                 (textarea("topics", "Topics", "Optional, one per line (10 max). Members then pick a topic from a menu.", &tickets.topics.join("\n"), 4, 900))
-                (textarea("redirects", "Topics answered with a link", "Optional, up to 5, one per line: topic | https://link | message (optional). When the topic picked contains this word, the member first gets the link privately, with a Human assistance button to open the ticket anyway. Example: bug | https://mistly.cc/bugs. {url} in the message is replaced by the link.", &tickets.redirects.iter().map(|r| if r.text.is_empty() { format!("{} | {}", r.topic, r.url) } else { format!("{} | {} | {}", r.topic, r.url, r.text) }).collect::<Vec<_>>().join("\n"), 3, 1800))
+                (row_editor(
+                    "Topics answered with a link",
+                    "When a member picks one of these topics, they first get the link privately (e.g. your bug report page), with a Human assistance button to open the ticket anyway.",
+                    "Add a topic with a link",
+                    dc_core::guild::MAX_TICKET_REDIRECTS,
+                    |index| {
+                        let redirect = tickets.redirects.get(index);
+                        let current = redirect.map_or("", |r| r.topic.as_str());
+                        html! {
+                            label.rows-field {
+                                span.label-text { "Topic" }
+                                @if tickets.topics.is_empty() {
+                                    input type="text" name="redirect_topic" value=(current) placeholder="bug" maxlength="80";
+                                } @else {
+                                    select name="redirect_topic" {
+                                        option value="" { "— Pick a topic —" }
+                                        @for topic in &tickets.topics {
+                                            option value=(topic) selected[topic == current] { (topic) }
+                                        }
+                                        @if !current.is_empty() && !tickets.topics.iter().any(|t| t == current) {
+                                            option value=(current) selected { (current) " (word)" }
+                                        }
+                                    }
+                                }
+                            }
+                            (row_input("redirect_url", "Link", redirect.map_or("", |r| r.url.as_str()), "https://mistly.cc/bugs", 512, "url"))
+                            label.rows-field.wide {
+                                span.label-text { "Message (optional)" }
+                                input type="text" name="redirect_text" value=(redirect.map_or("", |r| r.text.as_str()))
+                                    placeholder="Default: a sentence with the link and the Human assistance button" maxlength="1000";
+                            }
+                        }
+                    },
+                ))
+                @if tickets.topics.is_empty() {
+                    p.hint { "Tip: add topics above (e.g. Report a bug) so members pick one from a menu; a link then applies to the topics containing its word." }
+                }
                 (number_input("max_open", "Open tickets per member", "", tickets.max_open, 1, 5))
                 (look_fields(&tickets.look, true))
                 (switch("questions", "Ask questions before opening", "A form opens first; the answers are posted in the ticket. Topics with \"bug\" in their name ask for the steps, what happened, what was expected, whether it happens every time and a crash code; topics about an idea or a feature ask for the idea, why and how; the others ask for the request. In French when the topic is in French.", tickets.questions))
@@ -1768,7 +1860,8 @@ fn guild_fields(
                 (switch("enabled", "Show the game servers", "Their state, players and ping, with /server and a panel per server kept up to date (every 5 minutes) in its channel.", games.enabled))
                 p.hint {
                     "Up to " (max) " servers, Minecraft (Java edition) or Rust. Fill the empty row to add one, empty an address to remove one. "
-                    "/server shows the first one, or the one named: /server name:Rust."
+                    "/server shows the first one, or the one named: /server name:Rust. "
+                    "/map shows the map of the first Rust server (or the one named)."
                 }
                 @for index in 0..rows {
                     @let server = games.servers.get(index);
@@ -1814,6 +1907,12 @@ fn guild_fields(
                             }
                         }
                         label.game-description {
+                            span.label-text { "Map for /map (Rust only)" }
+                            input type="text" name="game_map" maxlength="512"
+                                placeholder="Empty: read from the server. Or: 4250 1337 (size seed), a rustmaps.com/map link, or a picture link"
+                                value=[server.map(|s| s.map.as_str())];
+                        }
+                        label.game-description {
                             span.label-text { "Description" }
                             textarea name="game_description" rows="2" maxlength="1800" placeholder="Optional, shown under the picture." {
                                 (server.map_or("", |s| s.description.as_str()))
@@ -1837,9 +1936,19 @@ fn guild_fields(
                 .collect();
             html! {
                 h2 { "Forum replies" }
-                (switch("enabled", "Answer new forum posts", "The bot answers every new post of the forums below, a few seconds after it is created. It needs the Send Messages in Threads permission there.", forum.enabled))
-                (checks("channels", "Forums", "None ticked: every forum of the server.", &forums, &forum.channels))
-                (textarea("text", "Answer", "Placeholders: {user} mentions the author, {title} the post's title, {server} the server name. Discord formatting works.", &forum.message, 5, 1800))
+                p.muted { "In a forum channel, each post is a thread with its own title. The bot can answer every new post automatically: a thank you, where to find help, what to add to a bug report…" }
+                (switch("enabled", "Answer new forum posts", "The answer comes a few seconds after the post is created. The bot needs the Send Messages in Threads permission in the forums.", forum.enabled))
+                @if forums.is_empty() {
+                    div.notice role="status" {
+                        strong { "This server has no forum channel yet." }
+                        " Create one in Discord (Create Channel → Forum), then come back: it will show up here. "
+                        "Until then the answer is sent in every forum created later."
+                    }
+                } @else {
+                    (checks("channels", "Forums", "None ticked: every forum of the server, including those created later.", &forums, &forum.channels))
+                }
+                (textarea("text", "Answer", "Placeholders: {user} mentions the author, {title} the post's title, {server} the server name. Discord formatting works (**bold**, links…).", &forum.message, 5, 1800))
+                (link_rows("Buttons under the answer", "Optional, up to 5 buttons opening a link: your bug page, a guide, the rules…", &forum.buttons, dc_core::guild::MAX_FORUM_BUTTONS))
             }
         }
         "automod" => {
@@ -1993,6 +2102,12 @@ fn guild_preview(
             let blocks = html! {
                 p.dtext { (fill_welcome(&welcome.message, me, &guild.name, count)) }
                 @if welcome.image { (image("welcome.png", "Welcome image", 1000, 360)) }
+                @if welcome.thread {
+                    span.dthread {
+                        "🧵 " (welcome.thread_name.replace("{name}", me).replace("{server}", &guild.name))
+                        span.dsmall { " · thread · members greet the newcomer here" }
+                    }
+                }
             };
             let public = preview_card(
                 session,
@@ -2142,6 +2257,32 @@ fn guild_preview(
                 "Posts the latest commit of the first repository as a sample.",
             )
         }
+        "games"
+            if config
+                .games
+                .servers
+                .iter()
+                .any(|s| s.kind == dc_core::guild::GameKind::Rust) =>
+        {
+            let blocks = html! {
+                p.dtitle.small { "🗺️ " (config.games.servers.iter().find(|s| s.kind == dc_core::guild::GameKind::Rust).map_or("Rust server", |s| s.name.as_str())) }
+                p.dtext { "Size " strong { "4,250" } " · Seed " strong { "1337" } }
+                div.dthumb { "Map picture (RustMaps)" }
+                span.dbtn { "Open the map on RustMaps ↗" }
+            };
+            let extra = html! {
+                p.hint {
+                    "This is /map. The size and seed come from the server, or from the Map field. "
+                    "Without a RustMaps key the picture is replaced by the button only."
+                }
+            };
+            (
+                blocks,
+                extra,
+                "Post the panel",
+                "Checks right away and posts the server panels in their channels (the previous ones are deleted).",
+            )
+        }
         "status" | "games" => {
             let blocks = html! {
                 p.dtext {
@@ -2231,18 +2372,125 @@ fn guild_preview(
             PREVIEW_ACCENT.with(|a| a.set(Some(tickets.look.color_or(0xEDEDED))));
             let blocks = html! {
                 (look_heading(&tickets.look, &tickets.title, base, "tickets"))
-                p.dtext { (tickets.text) }
+                p.dtext data-live="text" { (tickets.text) }
                 @if tickets.topics.is_empty() {
                     span.dbtn { "Open a ticket" }
                 } @else {
                     span.dselect { "Choose a topic to open a ticket" }
                 }
             };
+            let extra = match tickets.redirects.first() {
+                Some(redirect) => {
+                    let topic = tickets
+                        .topics
+                        .iter()
+                        .find(|t| t.to_lowercase().contains(&redirect.topic.to_lowercase()))
+                        .unwrap_or(&redirect.topic);
+                    let text = if redirect.text.trim().is_empty() {
+                        format!(
+                            "For this topic, please use this page: {}\nIf you need a team member, click “Human assistance”.",
+                            redirect.url
+                        )
+                    } else {
+                        redirect.text.replace("{url}", &redirect.url)
+                    };
+                    html! {
+                        p.hint { "When a member picks “" (topic) "”, they first get this, visible only to them:" }
+                        (discord_message_colored(bot, html! {
+                            p.dtitle.small { (topic) }
+                            p.dtext { (text) }
+                            div.dbtns { span.dbtn { "Open the page ↗" } span.dbtn { "Human assistance" } }
+                            p.dsmall { "Only you can see this" }
+                        }, Some(tickets.look.color_or(0x7AA2FF))))
+                    }
+                }
+                None => html! {},
+            };
+            (
+                blocks,
+                extra,
+                "Post the panel again",
+                "Deletes the ticket panel and posts it again at the bottom of its channel.",
+            )
+        }
+        "forum" => {
+            let forum = &config.forum;
+            let vars = serde_json::json!({ "{user}": format!("@{me}"), "{title}": "My launcher crashes on start", "{server}": guild.name });
+            let fill = |text: &str| {
+                text.replace("{user}", &format!("@{me}"))
+                    .replace("{title}", "My launcher crashes on start")
+                    .replace("{server}", &guild.name)
+            };
+            PREVIEW_ACCENT.with(|a| a.set(Some(0x7AA2FF)));
+            let blocks = html! {
+                p.dtext data-live="text" data-live-vars=(vars.to_string()) { (fill(&forum.message)) }
+                div.dbtns data-live-buttons="link_label,link_url" hidden[forum.buttons.is_empty()] {
+                    @for button in &forum.buttons { span.dbtn { (button.label) " ↗" } }
+                }
+            };
+            let post = html! {
+                div.dpost {
+                    p.dsmall { "New post in the forum" }
+                    p.dtitle.small { "My launcher crashes on start" }
+                    p.dtext { "by @" (me) " · the bot answers just below, in the post" }
+                }
+            };
+            return html! {
+                section.card.form {
+                    h2 { "Preview" }
+                    p.muted { "A new post, then the bot's answer inside it. The answer follows what you type." }
+                    (post)
+                    (discord_message_colored(bot, blocks, Some(0x7AA2FF)))
+                }
+            };
+        }
+        "links" => {
+            let blocks = html! {
+                p.dtitle.small { "Links are not allowed here" }
+                p.dtext { span.dmention { "@" (me) } ", your message was removed because it contained a link." }
+            };
+            let hint = if config.lock_url.review_channel.is_some() {
+                "With a review channel, the member gets a private message instead, with a button to send the link to the staff."
+            } else {
+                "Posted in the channel, then deleted after a few seconds. The removal is written in the log channel."
+            };
+            (blocks, html! {}, "", hint)
+        }
+        "security" => {
+            let blocks = html! {
+                p.dtitle.small { "Scam message removed" }
+                p.dtext { strong { "Author:" } " @scammer\n" strong { "Channel:" } " #general\n" strong { "Action:" } " banned" }
+                p.dtext { "> Hi, I'm new to crypto, join my insider group, text me…" }
+            };
             (
                 blocks,
                 html! {},
-                "Post the panel again",
-                "Deletes the ticket panel and posts it again at the bottom of its channel.",
+                "",
+                "A sample of what the staff sees in the log channel when a scam is caught. Members only see the message disappear.",
+            )
+        }
+        "automod" => {
+            let blocks = html! {
+                p.dtitle.small { "Message blocked by AutoMod" }
+                p.dtext { "Discord blocks the message before anyone sees it, and the author is told why. The staff gets an alert in the alert channel." }
+            };
+            (
+                blocks,
+                html! {},
+                "",
+                "AutoMod rules run on Discord's side: they also work while the bot restarts.",
+            )
+        }
+        "assistant" => {
+            let blocks = html! {
+                p.dtext { span.dmention { "@" (me) } " How do I install the launcher?" }
+                p.dtext { "Download it from the website, open the file and follow the steps; it updates itself afterwards." }
+            };
+            (
+                blocks,
+                html! {},
+                "",
+                "A sample: members mention the bot with a question and get a short answer (1 to 3 sentences) in their language, based on what the assistant knows.",
             )
         }
         "levels" => {
@@ -2359,13 +2607,17 @@ fn preview_card(
     html! {
         section.card.form {
             h2 { "Preview" }
-            p.muted { "What the bot posts with the saved settings. Discord also renders formatting such as **bold**." }
+            p.muted { "What members see on Discord with these settings. Discord also renders formatting such as **bold**." }
             (discord_message_colored(bot, blocks, config_accent))
             (extra)
-            form.test-row method="post" action={ (base) "/" (module) "/test" } {
-                (csrf_field(session))
-                p.hint { (test_hint) " Save your changes first." }
-                button.btn type="submit" { (test_label) }
+            @if !test_label.is_empty() {
+                form.test-row method="post" action={ (base) "/" (module) "/test" } {
+                    (csrf_field(session))
+                    p.hint { (test_hint) " Save your changes first." }
+                    button.btn type="submit" { (test_label) }
+                }
+            } @else if !test_hint.is_empty() {
+                p.hint { (test_hint) }
             }
         }
     }
@@ -2844,5 +3096,88 @@ mod uptime_tests {
         assert_eq!(format_uptime(12 * 60), "12m");
         assert_eq!(format_uptime(2 * 3600 + 15 * 60), "2h 15m");
         assert_eq!(format_uptime(3 * 86_400 + 4 * 3600 + 59), "3d 4h");
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+    use crate::discord::{Channel, GuildDetail, Role};
+
+    /// Every section of a server renders, for an admin and a bot owner.
+    /// With `PREVIEW_DIR` set, the pages are written there to look at.
+    #[test]
+    fn every_section_renders() {
+        let bot = BotView {
+            def: dc_core::registry::BotDef {
+                slug: "misty".into(),
+                name: "Mistly Bot".into(),
+                description: None,
+                container: "bot-misty".into(),
+                owners: vec![],
+                packs: vec![],
+                dir: std::env::temp_dir(),
+            },
+            identity: None,
+            status: Status::Missing,
+        };
+        let channel = |id: &str, name: &str, kind| Channel {
+            id: id.into(),
+            name: name.into(),
+            kind,
+            position: 0,
+        };
+        let context = GuildContext {
+            guild: GuildDetail {
+                id: "10".into(),
+                name: "Mistly".into(),
+                icon: None,
+                approximate_member_count: Some(120),
+            },
+            channels: vec![
+                channel("11", "general", 0),
+                channel("12", "bug-reports", 15),
+                channel("13", "Tickets", 4),
+            ],
+            roles: vec![Role {
+                id: "20".into(),
+                name: "Player".into(),
+                position: 1,
+                managed: false,
+                permissions: "0".into(),
+            }],
+        };
+        let mut config = GuildConfig::default();
+        config.tickets.topics = vec!["Report a bug".into(), "Other".into()];
+        config.tickets.redirects = vec![dc_core::guild::TicketRedirect {
+            topic: "Report a bug".into(),
+            url: "https://mistly.cc/bugs".into(),
+            text: String::new(),
+        }];
+        config.forum.buttons = vec![dc_core::guild::LinkButton {
+            label: "Bug page".into(),
+            url: "https://mistly.cc/bugs".into(),
+        }];
+        config.welcome.thread = true;
+        config.games.servers.push(dc_core::guild::GameServer {
+            kind: dc_core::guild::GameKind::Rust,
+            address: "1.2.3.4:28018".into(),
+            name: "Solo".into(),
+            ..Default::default()
+        });
+        let dir = std::env::var("PREVIEW_DIR").ok();
+        for admin in [true, false] {
+            let session = Session::for_tests(admin);
+            for (module, _) in crate::guilds::MODULES {
+                let page = guild_config(&session, &bot, &context, &config, module, None, None)
+                    .into_string();
+                assert!(page.contains("<form"), "{module}");
+                if let Some(dir) = &dir
+                    && admin
+                {
+                    std::fs::write(format!("{dir}/{module}.html"), page).unwrap();
+                }
+            }
+        }
     }
 }

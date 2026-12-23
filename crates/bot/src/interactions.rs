@@ -40,6 +40,8 @@ pub struct Ctx {
     pub data: Value,
     /// Language of the member's Discord client (`fr`, `en-US`...).
     pub locale: String,
+    /// The message of a clicked button or menu (empty for commands).
+    pub message_id: String,
     deferred: AtomicBool,
 }
 
@@ -266,6 +268,7 @@ pub async fn handle(app: Arc<App>, interaction: Value) {
         member,
         data: interaction["data"].clone(),
         locale: str_of(&interaction, "locale").to_owned(),
+        message_id: str_of(&interaction["message"], "id").to_owned(),
         deferred: AtomicBool::new(false),
     };
     if ctx.guild_id.is_empty() {
@@ -326,7 +329,7 @@ async fn command(ctx: &Ctx) {
         {
             return scanline::command(ctx, name).await;
         }
-        "status" | "release" | "download" | "server" => {
+        "status" | "release" | "download" | "server" | "map" => {
             return crate::misty::command(ctx, name, &options).await;
         }
         // The staff of the section can use it, not only the bot admins.

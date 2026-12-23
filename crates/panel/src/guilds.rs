@@ -189,7 +189,6 @@ pub struct GuildForm {
     dm_text: String,
     dm_text_en: String,
     dm_safety: Option<String>,
-    dm_links: String,
     scope: String,
     listed_channels: Vec<String>,
     x_channels: Vec<String>,
@@ -253,13 +252,18 @@ pub struct GuildForm {
     alert_download: Vec<String>,
     thread: Option<String>,
     thread_name: String,
-    redirects: String,
+    redirect_topic: Vec<String>,
+    redirect_url: Vec<String>,
+    redirect_text: Vec<String>,
+    link_label: Vec<String>,
+    link_url: Vec<String>,
     game_kind: Vec<String>,
     game_address: Vec<String>,
     game_name: Vec<String>,
     game_channel: Vec<String>,
     game_description: Vec<String>,
     game_players: Vec<String>,
+    game_map: Vec<String>,
     domains: String,
     log_message_delete: Option<String>,
     log_message_edit: Option<String>,
@@ -277,6 +281,16 @@ fn words(text: &str) -> Vec<String> {
     text.split(|c: char| c.is_whitespace() || c == ',')
         .filter(|word| !word.is_empty())
         .map(str::to_owned)
+        .collect()
+}
+
+/// The link button rows of a form (`link_label`, `link_url`); empty and
+/// invalid rows are dropped.
+fn links(labels: &[String], urls: &[String]) -> Vec<dc_core::guild::LinkButton> {
+    labels
+        .iter()
+        .zip(urls)
+        .filter_map(|(label, url)| dc_core::guild::link_button(label, url))
         .collect()
 }
 
@@ -340,10 +354,7 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
             config.welcome.dm_safety = form.dm_safety.is_some();
             config.welcome.thread = form.thread.is_some();
             config.welcome.thread_name = form.thread_name;
-            config.welcome.dm_links = lines(&form.dm_links)
-                .iter()
-                .filter_map(|line| dc_core::guild::parse_link_button(line))
-                .collect();
+            config.welcome.dm_links = links(&form.link_label, &form.link_url);
         }
         "rules" => {
             config.rules.enabled = enabled;
@@ -372,15 +383,25 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
             config.tickets.topics = lines(&form.topics);
             config.tickets.max_open = number(&form.max_open, 1);
             config.tickets.questions = form.questions.is_some();
-            config.tickets.redirects = lines(&form.redirects)
+            config.tickets.redirects = form
+                .redirect_topic
                 .iter()
-                .filter_map(|line| dc_core::guild::parse_ticket_redirect(line))
+                .enumerate()
+                .filter_map(|(index, topic)| {
+                    let cell = |list: &[String]| list.get(index).cloned().unwrap_or_default();
+                    dc_core::guild::ticket_redirect(
+                        topic,
+                        &cell(&form.redirect_url),
+                        &cell(&form.redirect_text),
+                    )
+                })
                 .collect();
         }
         "forum" => {
             config.forum.enabled = enabled;
             config.forum.channels = form.channels;
             config.forum.message = form.text;
+            config.forum.buttons = links(&form.link_label, &form.link_url);
         }
         "levels" => {
             let defaults = Xp::default();
@@ -570,6 +591,7 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
                     description: cell(&form.game_description, index),
                     show_players: cell(&form.game_players, index) != "no",
                     channel: optional(cell(&form.game_channel, index)),
+                    map: cell(&form.game_map, index),
                 })
                 .collect();
         }
@@ -1337,6 +1359,19 @@ mod tests {
         assert!(config.forum.enabled);
         assert_eq!(config.forum.channels, vec![CHANNEL]);
         assert_eq!(config.forum.message, "Thanks {user}!");
+        let config = saved(
+            "forum",
+            GuildForm {
+                link_label: vec!["Bugs".into(), "".into(), "Guide".into()],
+                link_url: vec![
+                    "https://mistly.cc/bugs".into(),
+                    "https://x.y".into(),
+                    "notalink".into(),
+                ],
+                ..Default::default()
+            },
+        );
+        assert_eq!(config.forum.buttons.len(), 1);
 
         let config = saved(
             "welcome",
@@ -1353,7 +1388,13 @@ mod tests {
             "tickets",
             GuildForm {
                 title: "Support".into(),
-                redirects: "bug | https://mistly.cc/bugs\nbad line\nidea | http://x".into(),
+                redirect_topic: vec!["Report a bug".into(), "".into(), "idea".into()],
+                redirect_url: vec![
+                    "https://mistly.cc/bugs".into(),
+                    "".into(),
+                    "http://x".into(),
+                ],
+                redirect_text: vec!["".into(), "".into(), "".into()],
                 ..Default::default()
             },
         );
@@ -1535,9 +1576,12 @@ mod tests {
             "welcome",
             GuildForm {
                 dm_enabled: Some("on".into()),
-                dm_links:
-                    "Axiom | https://axiom.trade/@x\nbad line\nFomo | https://fomo.family/r/x"
-                        .into(),
+                link_label: vec!["Axiom".into(), "bad".into(), "Fomo".into()],
+                link_url: vec![
+                    "https://axiom.trade/@x".into(),
+                    "".into(),
+                    "https://fomo.family/r/x".into(),
+                ],
                 ..Default::default()
             },
         );

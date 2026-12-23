@@ -866,3 +866,20 @@ html.loading { cursor: progress; }
   html.loading::before { animation: none; transform: scaleX(0.85); }
   .notice.toast { animation: none; transition: none; }
 }
+
+/* Repeatable rows (links, buttons): Add / Remove with the script. */
+[hidden] { display: none !important; }
+.rows-list { display: flex; flex-direction: column; gap: 10px; }
+.rows-item { display: flex; align-items: flex-end; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.rows-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; }
+.rows-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rows-field.wide { grid-column: 1 / -1; }
+.rows-field input, .rows-field select { width: 100%; }
+.rows-remove, .rows-add { display: none; }
+.js .rows-remove { display: inline-flex; flex: none; width: 34px; height: 34px; padding: 0; justify-content: center; align-items: center; }
+.js .rows-add { display: inline-flex; align-self: flex-start; margin-top: 10px; }
+@media (max-width: 640px) { .rows-fields { grid-template-columns: minmax(0, 1fr); } }
+
+/* Previews: a forum post and a thread under a message. */
+.dpost { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--deep); }
+.dthread { display: inline-flex; align-items: baseline; gap: 4px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 8px; font-size: 13.5px; font-weight: 500; }

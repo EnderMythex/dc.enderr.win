@@ -4,7 +4,9 @@
 // - a confirmation before saving a role pick that looks like a mistake
 //   (a staff role given to members, a member role trusted as staff);
 // - page changes without a reload for the bot tabs, the server menu and
-//   saving settings: only the page content is swapped.
+//   saving settings: only the page content is swapped;
+// - Add and Remove buttons for repeatable rows (links, buttons);
+// - previews of Discord messages that follow the form as you type.
 (() => {
   'use strict';
 
@@ -410,6 +412,75 @@
       });
       boxes.forEach((box) => box.addEventListener('change', refresh));
     });
+
+    // Repeatable rows: empty rows wait behind the Add button.
+    document.querySelectorAll('[data-rows]').forEach((box) => {
+      const items = [...box.querySelectorAll('[data-row]')];
+      const add = box.querySelector('[data-row-add]');
+      const controls = (item) => [...item.querySelectorAll('input, select, textarea')];
+      const empty = (item) => controls(item).every((control) => control.value.trim() === '');
+      const sync = () => {
+        items.forEach((item) => { item.hidden = empty(item); });
+        if (items.every((item) => item.hidden)) items[0].hidden = false;
+        add.hidden = items.every((item) => !item.hidden);
+      };
+      add.addEventListener('click', () => {
+        const next = items.find((item) => item.hidden);
+        if (!next) return;
+        next.hidden = false;
+        add.hidden = items.every((item) => !item.hidden);
+        controls(next)[0]?.focus();
+      });
+      box.addEventListener('click', (event) => {
+        const remove = event.target.closest('[data-row-remove]');
+        if (!remove) return;
+        const item = remove.closest('[data-row]');
+        controls(item).forEach((control) => {
+          if (control.tagName === 'SELECT') control.selectedIndex = 0;
+          else control.value = '';
+        });
+        if (items.filter((other) => !other.hidden).length > 1) item.hidden = true;
+        add.hidden = items.every((other) => !other.hidden);
+        item.closest('form')?.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      box.closest('form')?.addEventListener('reset', () => setTimeout(sync));
+      sync();
+    });
+
+    // Live previews: parts of the Discord preview follow the form fields.
+    const liveForm = document.querySelector('form[data-track]');
+    const live = [...document.querySelectorAll('[data-live], [data-live-buttons]')];
+    if (liveForm && live.length) {
+      const fill = (text, node) => {
+        let vars = {};
+        try {
+          vars = JSON.parse(node.dataset.liveVars || '{}');
+        } catch {}
+        for (const [key, value] of Object.entries(vars)) text = text.split(key).join(value);
+        return text;
+      };
+      const update = () => {
+        const data = new FormData(liveForm);
+        live.forEach((node) => {
+          if (node.dataset.live) {
+            const value = data.get(node.dataset.live);
+            if (typeof value === 'string') node.textContent = fill(value, node) || node.dataset.liveEmpty || '';
+          } else {
+            const [labels, urls] = node.dataset.liveButtons.split(',');
+            const texts = data.getAll(labels);
+            const links = data.getAll(urls);
+            node.replaceChildren(...texts.flatMap((text, index) => {
+              const ok = String(text).trim() && /^https:\/\/\S+$/.test(String(links[index] || '').trim());
+              return ok ? [$('span', 'dbtn', `${String(text).trim()} ↗`)] : [];
+            }), ...[...node.querySelectorAll('[data-live-keep]')]);
+            node.hidden = node.children.length === 0;
+          }
+        });
+      };
+      liveForm.addEventListener('input', update);
+      liveForm.addEventListener('change', update);
+      liveForm.addEventListener('reset', () => setTimeout(update));
+    }
 
     // Discord asked to slow down: the error page reloads after a few seconds.
     const retry = document.querySelector('[data-retry]');
