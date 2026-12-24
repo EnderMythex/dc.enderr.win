@@ -11,6 +11,15 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-24-tickets-free",
+        date: "2026-12-24",
+        title: "Anything goes in tickets",
+        items: &[
+            "Inside a ticket, members can post links, Discord invites and the scam messages they report: the anti-scam, link lock and flood checks leave tickets alone, so nobody is banned or kicked by mistake.",
+            "The AutoMod rules made by the bot also skip the ticket category.",
+        ],
+    },
+    Entry {
         id: "2026-12-23-limits",
         date: "2026-12-23",
         title: "Resource limits per bot",

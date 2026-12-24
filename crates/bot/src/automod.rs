@@ -53,6 +53,7 @@ fn kind_label(kind: u64) -> &'static str {
 fn wanted_rules(
     automod: &AutoMod,
     admin_roles: &[String],
+    ticket_category: Option<&str>,
     bot_name: &str,
 ) -> Vec<(u64, Option<Value>)> {
     let mut exempt_roles: Vec<String> = automod.exempt_roles.clone();
@@ -63,6 +64,12 @@ fn wanted_rules(
     }
     exempt_roles.truncate(dc_core::guild::MAX_AUTOMOD_ROLES);
     let mut exempt_channels = automod.exempt_channels.clone();
+    // Ticket channels (their category): members paste the scam they report.
+    if let Some(category) = ticket_category
+        && !exempt_channels.iter().any(|id| id == category)
+    {
+        exempt_channels.insert(0, category.to_owned());
+    }
     exempt_channels.truncate(dc_core::guild::MAX_AUTOMOD_CHANNELS);
 
     let actions = |timeout: u32| {
@@ -171,7 +178,14 @@ pub async fn sync(app: &App, guild: &str) {
         .clone();
     let _guard = lock.lock().await;
     let config = app.config(guild);
-    let wanted = wanted_rules(&config.automod, &config.admins.roles, &app.name);
+    let tickets = &config.tickets;
+    let ticket_category = tickets.category.as_deref().filter(|_| tickets.enabled);
+    let wanted = wanted_rules(
+        &config.automod,
+        &config.admins.roles,
+        ticket_category,
+        &app.name,
+    );
     let fingerprint = fingerprint(&wanted);
     if APPLIED.lock().unwrap().get(guild) == Some(&fingerprint) {
         return;
@@ -528,7 +542,7 @@ mod tests {
     #[test]
     fn rules_follow_the_settings() {
         let mut automod = AutoMod::default();
-        let none = wanted_rules(&automod, &[], "Bot");
+        let none = wanted_rules(&automod, &[], None, "Bot");
         assert!(none.iter().all(|(_, rule)| rule.is_none()));
 
         automod.spam = true;
@@ -538,7 +552,12 @@ mod tests {
         automod.presets = vec!["slurs".into()];
         automod.alert_channel = Some("123456789012345678".into());
         automod.block_message = "Not here".into();
-        let rules = wanted_rules(&automod, &["111111111111111111".into()], "Bot");
+        let rules = wanted_rules(
+            &automod,
+            &["111111111111111111".into()],
+            Some("222222222222222222"),
+            "Bot",
+        );
         let rule = |kind| {
             rules
                 .iter()
@@ -550,6 +569,8 @@ mod tests {
         assert_eq!(spam["actions"].as_array().unwrap().len(), 2);
         assert_eq!(spam["actions"][0]["metadata"]["custom_message"], "Not here");
         assert_eq!(spam["exempt_roles"][0], "111111111111111111");
+        // Ticket channels are left alone.
+        assert_eq!(spam["exempt_channels"][0], "222222222222222222");
         let mentions = rule(MENTIONS);
         assert_eq!(mentions["trigger_metadata"]["mention_total_limit"], 5);
         // Timeout on mentions (600 s by default), not on spam or presets.
@@ -564,7 +585,7 @@ mod tests {
 
         // Words on but empty: no keyword rule.
         automod.keywords.clear();
-        let rules = wanted_rules(&automod, &[], "Bot");
+        let rules = wanted_rules(&automod, &[], None, "Bot");
         assert!(rules.iter().any(|(k, r)| *k == KEYWORD && r.is_none()));
         assert_eq!(
             rules.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
