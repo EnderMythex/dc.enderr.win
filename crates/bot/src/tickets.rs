@@ -58,6 +58,13 @@ fn is_staff(ctx: &Ctx, config: &GuildConfig) -> bool {
 
 pub const FORM_PREFIX: &str = "ticket:form:";
 
+/// Is this channel an open ticket? Members write freely there (links,
+/// invites, the scam message they report): the anti-scam, link lock and
+/// flood checks leave it alone, so nobody is banned for reporting a scam.
+pub async fn is_ticket_channel(app: &crate::app::App, channel: &str) -> bool {
+    !channel.is_empty() && matches!(db::get_ticket(&app.db, channel).await, Ok(Some(_)))
+}
+
 /// May this member open a ticket? Answers them when not.
 async fn may_open(ctx: &Ctx, config: &GuildConfig) -> bool {
     let tickets = &config.tickets;

@@ -1733,7 +1733,7 @@ fn guild_fields(
                 (part("panel", html! {
                     (switch("enabled", "Enable tickets", "The bot posts a panel members use to open a private channel with the staff.", tickets.enabled))
                     (channel_select("channel", "Panel channel", "", text_channels(), &tickets.panel_channel))
-                    (channel_select("category", "Ticket category", "New ticket channels are created in this category.", categories(), &tickets.category))
+                    (channel_select("category", "Ticket category", "New ticket channels are created in this category. Inside tickets, members can post anything (links, invites, the scam they report): the anti-scam, link lock and AutoMod leave tickets alone, so nobody is banned by mistake.", categories(), &tickets.category))
                     (channel_select("log_channel", "Transcript channel", "A transcript is sent here when a ticket is closed.", text_channels(), &tickets.log_channel))
                     (role_checks("roles", "Staff roles", "These roles can see, claim and close tickets.", &risks, &tickets.staff_roles, "staff"))
                     (field("title", "Panel title", "", html! {
