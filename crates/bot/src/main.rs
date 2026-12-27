@@ -16,6 +16,7 @@ mod forum;
 mod gameserver;
 mod gemini;
 mod ghfeed;
+mod ghtext;
 mod github;
 mod giveaway;
 mod interactions;

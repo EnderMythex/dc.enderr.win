@@ -23,6 +23,9 @@ use serde_json::Value;
 pub struct Release {
     pub id: u64,
     pub tag_name: String,
+    /// Title of the release, often the version again.
+    #[serde(default)]
+    pub name: Option<String>,
     pub body: Option<String>,
     pub html_url: String,
     pub published_at: Option<String>,
@@ -32,6 +35,9 @@ pub struct Release {
     pub draft: bool,
     #[serde(default)]
     pub assets: Vec<Asset>,
+    /// Who published it.
+    #[serde(default)]
+    pub author: Option<Actor>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -40,6 +46,9 @@ pub struct Asset {
     pub size: u64,
     #[serde(default)]
     pub download_count: u64,
+    /// Direct download link of the file.
+    #[serde(default)]
+    pub browser_download_url: String,
 }
 
 impl Release {
@@ -60,6 +69,9 @@ pub struct RepoInfo {
     pub stargazers_count: u64,
     #[serde(default)]
     pub default_branch: String,
+    /// The account or organization owning it (its picture is the project's).
+    #[serde(default)]
+    pub owner: Option<Actor>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -78,6 +90,49 @@ pub struct CommitDetail {
 #[derive(Deserialize, Clone, Debug)]
 pub struct GitSignature {
     pub name: Option<String>,
+    /// ISO 8601.
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+/// Lines added and removed by a commit.
+#[derive(Deserialize, Clone, Copy, Debug, Default)]
+pub struct LineStats {
+    #[serde(default)]
+    pub additions: u64,
+    #[serde(default)]
+    pub deletions: u64,
+}
+
+/// A file changed by a commit or between two versions.
+#[derive(Deserialize, Clone, Debug)]
+pub struct FileChange {
+    pub filename: String,
+    /// `added`, `removed`, `modified`, `renamed`...
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub additions: u64,
+    #[serde(default)]
+    pub deletions: u64,
+}
+
+/// One commit with what it changed (`/commits/{sha}`).
+#[derive(Deserialize, Clone, Debug)]
+pub struct CommitChanges {
+    #[serde(default)]
+    pub stats: Option<LineStats>,
+    #[serde(default)]
+    pub files: Vec<FileChange>,
+}
+
+/// What changed between two commits or versions (`/compare/a...b`).
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Comparison {
+    #[serde(default)]
+    pub total_commits: u64,
+    #[serde(default)]
+    pub files: Vec<FileChange>,
 }
 
 /// A pull request or an issue (same useful fields).
@@ -97,6 +152,16 @@ pub struct Ticket {
     /// Present on the issues that are pull requests.
     #[serde(default)]
     pub pull_request: Option<Value>,
+    /// Lines added and removed, files and commits: only in the answer
+    /// about one pull request.
+    #[serde(default)]
+    pub additions: Option<u64>,
+    #[serde(default)]
+    pub deletions: Option<u64>,
+    #[serde(default)]
+    pub changed_files: Option<u64>,
+    #[serde(default)]
+    pub commits: Option<u64>,
 }
 
 impl Ticket {
@@ -181,6 +246,22 @@ impl GitHub {
     }
 
     async fn get_as<T: for<'de> Deserialize<'de>>(&self, path: &str, accept: &str) -> Result<T> {
+        self.fetch(path, accept, true).await
+    }
+
+    /// An answer that never changes (a commit, a comparison): asked once,
+    /// not kept for later checks, as it can be large.
+    async fn get_once<T: for<'de> Deserialize<'de>>(&self, path: &str) -> Result<T> {
+        self.fetch(path, "application/vnd.github+json", false).await
+    }
+
+    /// `keep`: the answer is kept and later checks are conditional (ETag).
+    async fn fetch<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        accept: &str,
+        keep: bool,
+    ) -> Result<T> {
         let key = format!("{accept} {path}");
         if let Some(until) = *self.blocked_until.lock().unwrap()
             && unix_now() < until
@@ -193,7 +274,7 @@ impl GitHub {
             .lock()
             .unwrap()
             .get(&key)
-            .filter(|(_, _, at)| at.elapsed() < Duration::from_secs(30))
+            .filter(|(_, _, at)| keep && at.elapsed() < Duration::from_secs(30))
             .map(|(_, body, _)| body.clone());
         if let Some(body) = fresh
             && let Ok(value) = serde_json::from_slice(&body)
@@ -205,6 +286,7 @@ impl GitHub {
             .lock()
             .unwrap()
             .get(&key)
+            .filter(|_| keep)
             .map(|(etag, _, _)| etag.clone());
         let with_token = self.authenticated();
         let mut response = self
@@ -258,7 +340,7 @@ impl GitHub {
             .map(str::to_owned);
         let body = response.bytes().await?.to_vec();
         let parsed = serde_json::from_slice(&body)?;
-        if let Some(etag) = new_etag {
+        if keep && let Some(etag) = new_etag {
             let mut cache = self.etags.lock().unwrap();
             if cache.len() > 500 {
                 cache.clear();
@@ -348,6 +430,22 @@ impl GitHub {
             .await
     }
 
+    /// One commit with its line counts and changed files.
+    pub async fn commit(&self, repo: &str, sha: &str) -> Result<CommitChanges> {
+        self.get_once(&format!("/repos/{repo}/commits/{}", segment(sha)))
+            .await
+    }
+
+    /// What changed from `base` to `head` (commits, tags or branches).
+    pub async fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Comparison> {
+        self.get_once(&format!(
+            "/repos/{repo}/compare/{}...{}",
+            segment(base),
+            segment(head)
+        ))
+        .await
+    }
+
     /// The n-th stargazer (1 = the first), to know who just starred.
     pub async fn stargazer(&self, repo: &str, n: u64) -> Result<Option<Stargazer>> {
         let list: Vec<Stargazer> = self
@@ -358,6 +456,20 @@ impl GitHub {
             .await?;
         Ok(list.into_iter().next())
     }
+}
+
+/// A tag, branch or commit as a piece of an address (`?`, `#`, spaces and
+/// other characters escaped; `/` kept, as in `release/1.0`).
+pub(crate) fn segment(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// A "quota spent" answer (403 or 429 with `x-ratelimit-remaining: 0`).
@@ -390,6 +502,8 @@ mod tests {
         let release = |id, prerelease| Release {
             id,
             tag_name: format!("v{id}"),
+            name: None,
+            author: None,
             body: None,
             html_url: String::new(),
             published_at: None,
@@ -400,5 +514,33 @@ mod tests {
         let list = vec![release(3, true), release(2, false)];
         assert_eq!(latest(&list).unwrap().id, 2);
         assert_eq!(latest(&list[..1]).unwrap().id, 3);
+    }
+
+    #[test]
+    fn address_pieces_are_escaped() {
+        assert_eq!(segment("v1.4.1"), "v1.4.1");
+        assert_eq!(segment("release/1.0"), "release/1.0");
+        assert_eq!(segment("x?per_page=1#a b"), "x%3Fper_page%3D1%23a%20b");
+        assert_eq!(segment("1.0+build"), "1.0%2Bbuild");
+    }
+
+    #[test]
+    fn commit_and_pull_answers_parse() {
+        let commit: CommitChanges = serde_json::from_str(
+            r#"{"sha":"85ce495","stats":{"additions":1,"deletions":0,"total":1},
+               "files":[{"filename":"a.css","status":"modified","additions":1,"deletions":0,"patch":"@@"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(commit.stats.unwrap().additions, 1);
+        assert_eq!(commit.files[0].status, "modified");
+        let pull: Ticket = serde_json::from_str(
+            r#"{"number":23,"title":"T","html_url":"u","state":"closed","user":null,
+               "additions":2370,"deletions":699,"changed_files":14,"commits":4}"#,
+        )
+        .unwrap();
+        assert_eq!((pull.additions, pull.changed_files), (Some(2370), Some(14)));
+        let compare: Comparison =
+            serde_json::from_str(r#"{"total_commits":5,"files":[]}"#).unwrap();
+        assert_eq!(compare.total_commits, 5);
     }
 }

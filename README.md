@@ -105,8 +105,8 @@ with their Discord account — and the bot itself. 100 % Rust monorepo.
 | Twitch alerts | — | Twitch: streamers, channel, role (needs `TWITCH_CLIENT_ID_<SLUG>` and `TWITCH_CLIENT_SECRET_<SLUG>`) |
 | Safety reminders | — | Safety reminders: French and English channels, interval |
 | Members | `/stats` `/missing-role` | — |
-| Release announcements | `/release` `/download` | Releases: repository, channel, role, pre-releases, download and website links; up to 10 more repositories, each with its own channel, role, pre-releases and download link |
-| GitHub activity | — | GitHub activity: repositories, channel, commits / pull requests / issues / stars / forks / tags |
+| Release announcements | `/release` `/download` | Releases: repository, channel, role, pre-releases, download and website links; up to 10 more repositories, each with its own channel, role, pre-releases and download link. The banner shows the project's picture, the version and what changed since the previous one (commits, lines, files); the notes are made readable on Discord and each file gets a direct link |
+| GitHub activity | — | GitHub activity: repositories, channel, commits / pull requests / issues / stars / forks / tags; lines added and removed under pushes and pull requests, and a thread under each push with every commit's full message, lines and files (both can be turned off) |
 | Status panel | `/status` | Status panel: websites (up, slow, down, with history), version, downloads, players, stars |
 | Game servers | `/server [name]`, `/map [name]` (Rust) | Game servers: up to 10 Minecraft (Java, SRV records followed) or Rust (Steam query port) servers, each with its address, name, description, players and panel channel; Rust map read from the server (seed, size) or entered by hand, picture from RustMaps with `RUSTMAPS_API_KEY_<SLUG>` |
 | Staff tasks | `/todo add`, `claim`, `unclaim`, `finish`, `remove`, `list` | Panel channel, staff roles, title, text, last finished tasks, look. Each task has a Claim button on its right, then Finish once claimed; an Add a task button opens a form |

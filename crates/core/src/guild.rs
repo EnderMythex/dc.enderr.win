@@ -212,6 +212,12 @@ pub struct GitHubFeed {
     pub events: Vec<String>,
     /// Side color of every card; empty: one color per kind of activity.
     pub color: String,
+    /// Lines added and removed under pushes and pull requests.
+    pub stats: bool,
+    /// A thread under each push with every commit's full message.
+    pub threads: bool,
+    /// No colored bar on the side of the cards.
+    pub hide_bar: bool,
 }
 
 impl Default for GitHubFeed {
@@ -222,6 +228,9 @@ impl Default for GitHubFeed {
             repos: Vec::new(),
             events: vec!["issues".into(), "pull_request".into(), "push".into()],
             color: String::new(),
+            stats: true,
+            threads: true,
+            hide_bar: false,
         }
     }
 }
@@ -1873,6 +1882,10 @@ mod tests {
         c.sanitize();
         assert_eq!(c.github.repos, vec!["Misty-MC/Misty"]);
         assert_eq!(c.github.events, vec!["push"]);
+        // Settings saved before line counts and threads existed get both.
+        let old: GitHubFeed =
+            serde_json::from_str(r#"{"enabled":true,"repos":["a/b"],"events":["push"]}"#).unwrap();
+        assert!(old.stats && old.threads);
         assert_eq!(c.releases.repo, "Misty-MC/Misty");
         assert_eq!(c.releases.download_url, "");
         c.tickets.redirects = vec![

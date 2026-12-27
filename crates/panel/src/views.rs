@@ -2132,7 +2132,7 @@ fn guild_fields(
             let releases = &config.releases;
             html! {
                 h2 { "Release announcements" }
-                (switch("enabled", "Announce new versions", "Each new GitHub release of the repository is posted with its notes, file sizes and download buttons. Checked every 2 minutes.", releases.enabled))
+                (switch("enabled", "Announce new versions", "Each new GitHub release of the repository is posted with a banner (the project's picture, the version and what changed since the previous one), its notes, its files and buttons. Checked every 2 minutes.", releases.enabled))
                 (github_token_hint(bot, is_admin))
                 (field("repo", "Repository", "owner/name of a public repository, e.g. Misty-MC/Misty.", html! {
                     input #repo type="text" name="repo" value=(releases.repo) maxlength="200" placeholder="owner/name";
@@ -2142,7 +2142,7 @@ fn guild_fields(
                     select #role name="role" { (role_options(roles, releases.role.as_deref())) }
                 }))
                 (switch("prereleases", "Announce pre-releases too", "", releases.prereleases))
-                (field("download_url", "Download link", "Optional. The Download button; empty: the release page on GitHub. Also used by /download and the status panel.", html! {
+                (field("download_url", "Download link", "Optional. The Download button; empty: the file itself when the release has only one, else the files are listed with their links. Also used by /download and the status panel.", html! {
                     input #download_url type="url" name="download_url" value=(releases.download_url) maxlength="300" placeholder="https://";
                 }))
                 (field("website", "Website", "Optional. Shown by /download and the status panel.", html! {
@@ -2182,7 +2182,7 @@ fn guild_fields(
                     }
                 }
                 (look_fields(&releases.look, false))
-                p.hint { "Default: blue, amber for pre-releases. The banner shows the version and its date." }
+                p.hint { "Default: blue, amber for pre-releases." }
             }
         }
         "github" => {
@@ -2206,7 +2206,10 @@ fn guild_fields(
                 (channel_select("channel", "Channel", "", text_channels(), &feed.channel))
                 (textarea("repos", "Repositories", "Public repositories, one per line (10 at most): owner/name or their GitHub link.", &feed.repos.join("\n"), 4, 2000))
                 (checks("events", "What to post", "", &items, &feed.events))
-                (look_fields(&dc_core::guild::Look { color: feed.color.clone(), ..Default::default() }, false))
+                h2.section-title { "Details" }
+                (switch("stats", "Show lines added and removed", "Under each push and pull request: the lines added and removed, and the number of files changed.", feed.stats))
+                (switch("threads", "Open a thread with the full commit messages", "Under each push, a thread with one message per commit: its whole message, its lines and its files. The bot needs the Create Public Threads and Send Messages in Threads permissions.", feed.threads))
+                (look_fields(&dc_core::guild::Look { color: feed.color.clone(), hide_bar: feed.hide_bar, ..Default::default() }, false))
                 p.hint { "Default: one color per kind of activity (green opened, purple merged, red closed…)." }
             }
         }
@@ -2481,10 +2484,22 @@ fn discord_message(bot: &BotView, blocks: Markup) -> Markup {
 
 /// Same, with the side color of the card.
 fn discord_message_colored(bot: &BotView, blocks: Markup, accent: Option<u32>) -> Markup {
+    discord_message_look(bot, blocks, accent, false, html! {})
+}
+
+/// Same; `plain`: the section hides the colored bar; `after`: shown under
+/// the card (a thread).
+fn discord_message_look(
+    bot: &BotView,
+    blocks: Markup,
+    accent: Option<u32>,
+    plain: bool,
+    after: Markup,
+) -> Markup {
     // The server's message style: its color on neutral cards, or no bar.
     let (style_color, hide_bar) = PREVIEW_STYLE.with(|style| {
         let style = style.borrow();
-        (style.color(), style.hide_bar)
+        (style.color(), style.hide_bar || plain)
     });
     let neutral = |c: u32| [0xEDEDED, 0x7AA2FF, 0x4A4A4A].contains(&c);
     let accent = match (accent, style_color) {
@@ -2503,6 +2518,7 @@ fn discord_message_colored(bot: &BotView, blocks: Markup, accent: Option<u32>) -
                 div.dmsg-head { strong { (name) } span.dtag { "APP" } }
                 // Applied by app.js: the CSP allows no inline style.
                 div.dbox.nobar[hide_bar] data-accent=[accent.filter(|_| !hide_bar).map(|c| format!("#{c:06x}"))] { (blocks) }
+                (after)
             }
         }
     }
@@ -2537,6 +2553,16 @@ thread_local! {
     static PREVIEW_STYLE: std::cell::RefCell<dc_core::guild::MessageStyle> = std::cell::RefCell::default();
     /// Side color of the preview being drawn (set by `guild_preview`).
     static PREVIEW_ACCENT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    /// The section being previewed hides the colored bar.
+    static PREVIEW_PLAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Shown under the card of the preview, in the message (a thread).
+    static PREVIEW_AFTER: std::cell::RefCell<Option<Markup>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The side color and bar of the section being previewed.
+fn preview_look(look: &dc_core::guild::Look, default: u32) {
+    PREVIEW_ACCENT.with(|a| a.set(Some(look.color_or(default))));
+    PREVIEW_PLAIN.with(|p| p.set(look.hide_bar));
 }
 
 /// What a section posts on Discord, built from the saved settings, and the
@@ -2588,7 +2614,7 @@ fn guild_preview(
         }
         "roles" => {
             let panel = &config.role_panel;
-            PREVIEW_ACCENT.with(|a| a.set(Some(panel.look.color_or(0xEDEDED))));
+            preview_look(&panel.look, 0xEDEDED);
             let blocks = html! {
                 (look_heading(&panel.look, &panel.title, base, "roles"))
                 @if panel.buttons.is_empty() {
@@ -2617,7 +2643,7 @@ fn guild_preview(
         }
         "todo" => {
             let todo = &config.todo;
-            PREVIEW_ACCENT.with(|a| a.set(Some(todo.look.color_or(0xEDEDED))));
+            preview_look(&todo.look, 0xEDEDED);
             let blocks = html! {
                 (look_heading(&todo.look, &todo.title, base, "todo"))
                 @if !todo.text.is_empty() { p.dtext { (todo.text) } }
@@ -2681,19 +2707,45 @@ fn guild_preview(
                 .role
                 .as_deref()
                 .and_then(|id| context.roles.iter().find(|r| r.id == id));
-            PREVIEW_ACCENT.with(|a| a.set(Some(releases.look.color_or(0x6F9CFF))));
-            let version = dc_core::crypto::sha256_hex(&format!("{}{name}", releases.look.color));
+            preview_look(&releases.look, 0x6F9CFF);
+            let version = dc_core::crypto::sha256_hex(&format!(
+                "release-2{}{}",
+                releases.look.color, releases.repo
+            ));
+            let owner = releases
+                .repo
+                .split_once('/')
+                .map_or("octocat", |(owner, _)| owner);
             let blocks = html! {
                 @if let Some(role) = role { p.dtext { span.dmention { "@" (role.name) } } }
                 img.dimg src={ (base) "/preview/banner-releases.png?v=" (&version[..8]) }
-                    alt="Banner" width="1000" height="250" loading="lazy";
-                p.dtext { "The notes of the release, as written on GitHub." }
-                p.dsmall { "Setup.exe 9.0 MB · Portable.zip 10.0 MB" }
-                div.dbtns { span.dbtn { "Download ↗" } span.dbtn { "Release notes ↗" } }
+                    alt="Banner" width="1000" height="306" loading="lazy";
+                p.dtitle.small { "What's Changed" }
+                p.dtext {
+                    "• Faster start and a smaller download by " span.dlink { "@" (owner) } " in " span.dlink { "#15" } "\n"
+                    "• A new settings page by " span.dlink { "@" (owner) } " in " span.dlink { "#16" }
+                }
+                div.dsep {}
+                p.dtext {
+                    strong { "Files" } "\n"
+                    "🪟 " span.dlink { (name) "-Setup-1.2.0.exe" } " · 9.0\u{a0}MB\n"
+                    "🐧 " span.dlink { (name) "-1.2.0.AppImage" } " · 10.0\u{a0}MB"
+                }
+                div.dbtns {
+                    @if !releases.download_url.is_empty() { span.dbtn { "Download ↗" } }
+                    span.dbtn { "Release notes ↗" }
+                    span.dbtn { "Changelog ↗" }
+                }
             };
             (
                 blocks,
-                html! {},
+                html! {
+                    p.hint {
+                        "The banner shows the project's picture (its GitHub owner), the version, its title and day, "
+                        "and what changed since the previous version. The notes are made readable on Discord "
+                        "(short links, no HTML) and each file has a direct link."
+                    }
+                },
                 "Send the latest",
                 "Posts the latest release of each repository in its channel (without mentioning the roles).",
             )
@@ -2704,19 +2756,39 @@ fn guild_preview(
                 .repos
                 .first()
                 .map_or("owner/name", String::as_str);
-            let accent = dc_core::guild::color_value(&config.github.color).unwrap_or(0x6F9CFF);
+            let feed = &config.github;
+            let accent = dc_core::guild::color_value(&feed.color).unwrap_or(0x6F9CFF);
             PREVIEW_ACCENT.with(|a| a.set(Some(accent)));
+            PREVIEW_PLAIN.with(|p| p.set(feed.hide_bar));
             let blocks = html! {
                 p.dsmall { (repo) " · just now" }
                 p.dtext { strong { "octocat" } " pushed " strong { "2" } " commits to " code { "main" } }
                 p.dtext { code { "2222222" } " Fix the launcher update\n" code { "1111111" } " Add a setting" }
+                @if feed.stats {
+                    p.dsmall { "🟩🟩🟩🟩🟥 " strong { "+128" } " " strong { "−37" } " · 6 files changed" }
+                }
                 span.dbtn { "View on GitHub ↗" }
             };
+            if feed.threads {
+                let thread = html! {
+                    div.dthread-card {
+                        div.dthread-head {
+                            span { "🧵 Fix the launcher update" }
+                            span.dthread-count { "2 Messages ›" }
+                        }
+                        span.dsmall {
+                            "A thread with each commit's full message"
+                            @if feed.stats { ", its lines and files" }
+                        }
+                    }
+                };
+                PREVIEW_AFTER.with(|after| *after.borrow_mut() = Some(thread));
+            }
             (
                 blocks,
                 html! {},
                 "Send a sample",
-                "Posts the latest commit of the first repository as a sample.",
+                "Posts the latest commit of the first repository as a sample, with its thread when it is on.",
             )
         }
         "games"
@@ -2789,7 +2861,7 @@ fn guild_preview(
             let rules = &config.rules;
             let own = module == "verification" && !rules.verify_under_rules();
             let look = if own { &rules.verify_look } else { &rules.look };
-            PREVIEW_ACCENT.with(|a| a.set(Some(look.color_or(0xEDEDED))));
+            preview_look(look, 0xEDEDED);
             let blocks = if own {
                 html! {
                     (look_heading(&rules.verify_look, &rules.verify_title, base, "verification"))
@@ -2923,7 +2995,7 @@ fn guild_preview(
         }
         "resources" => {
             let resources = &config.resources;
-            PREVIEW_ACCENT.with(|a| a.set(Some(resources.look.color_or(0xEDEDED))));
+            preview_look(&resources.look, 0xEDEDED);
             let blocks = html! {
                 @if resources.look.banner {
                     (look_heading(&resources.look, &resources.title, base, "resources"))
@@ -3166,11 +3238,13 @@ fn preview_card(
     test_hint: &str,
 ) -> Markup {
     let config_accent = PREVIEW_ACCENT.with(|accent| accent.take());
+    let plain = PREVIEW_PLAIN.with(|plain| plain.take());
+    let after = PREVIEW_AFTER.with(|after| after.take()).unwrap_or_default();
     html! {
         section.card.form {
             h2 { "Preview" }
             p.muted { "What members see on Discord with these settings. Discord also renders formatting such as **bold**." }
-            (discord_message_colored(bot, blocks, config_accent))
+            (discord_message_look(bot, blocks, config_accent, plain, after))
             (extra)
             @if !test_label.is_empty() {
                 form.test-row method="post" action={ (base) "/" (module) "/test" } {
@@ -3488,7 +3562,7 @@ fn section_description(id: &str) -> &'static str {
         "assistant" => "An AI that answers questions about your project.",
         "twitch" => "An announcement when your streamers go live.",
         "releases" => "An announcement for each new GitHub release.",
-        "github" => "Commits, issues and pull requests, posted live.",
+        "github" => "Commits, issues and pull requests, posted live with their lines and a thread.",
         "status" => "Uptime of your websites and services, always fresh.",
         "games" => "Live player counts of your Minecraft and Rust servers.",
         DANGER => "Reset every setting of this server, or make the bot leave.",
@@ -3521,7 +3595,9 @@ fn section_keywords(id: &str) -> &'static str {
         "assistant" => "ai gemini chatbot faq questions answers",
         "twitch" => "stream live streamer notification",
         "releases" => "github release version update changelog download",
-        "github" => "commits issues pull requests repository feed",
+        "github" => {
+            "commits issues pull requests repository feed lines additions deletions thread messages"
+        }
         "status" => "uptime monitoring website online offline players",
         "games" => "minecraft rust server players map query",
         DANGER => "reset leave delete erase",
@@ -4161,6 +4237,8 @@ mod render_tests {
             url: "https://mistly.cc/bugs".into(),
         }];
         config.welcome.thread = true;
+        config.releases.repo = "Mistly-MC/Mistly-Installer".into();
+        config.github.repos = vec!["Mistly-MC/Mistly-Installer".into()];
         config.tickets.panel_image = "https://mistly.cc/support.png".into();
         config.style.color = "#a970ff".into();
         config.style.hide_bar = true;
@@ -4266,6 +4344,23 @@ mod render_tests {
                 let page = guild_config(&session, &bot, &context, &config, module, None, None)
                     .into_string();
                 assert!(page.contains("<form"), "{module}");
+                match *module {
+                    // Line counts and the commit thread: settings and preview.
+                    "github" => assert!(
+                        page.contains("name=\"stats\"")
+                            && page.contains("name=\"threads\"")
+                            && page.contains("🟩🟩🟩🟩🟥")
+                            && page.contains("class=\"dthread-card\""),
+                        "{page}"
+                    ),
+                    "releases" => assert!(
+                        page.contains("banner-releases.png")
+                            && page.contains("Changelog")
+                            && page.contains("@Mistly-MC"),
+                        "{page}"
+                    ),
+                    _ => {}
+                }
                 if let Some(dir) = &dir
                     && admin
                 {
