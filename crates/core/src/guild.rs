@@ -68,6 +68,25 @@ pub struct GuildConfig {
     pub forum: ForumReply,
     pub automod: AutoMod,
     pub resources: Resources,
+    pub style: MessageStyle,
+}
+
+/// The look of every message of the bot on this server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageStyle {
+    /// `#rrggbb` for the cards that have no color of their own (answers,
+    /// information, panels without a custom color); green, orange and red
+    /// still mean success, warning and error. Empty: the default colors.
+    pub color: String,
+    /// No colored bar on the side of the cards.
+    pub hide_bar: bool,
+}
+
+impl MessageStyle {
+    pub fn color(&self) -> Option<u32> {
+        color_value(&self.color)
+    }
 }
 
 /// How a panel looks on Discord: the color of its side bar and an optional
@@ -82,6 +101,8 @@ pub struct Look {
     /// Small text above the title of the banner, e.g. "Welcome".
     pub label: String,
     pub subtitle: String,
+    /// No colored bar on the side of the card.
+    pub hide_bar: bool,
 }
 
 impl Look {
@@ -996,6 +1017,9 @@ pub struct Tickets {
     /// Members pick how important their ticket is (low to urgent) from a
     /// menu in the ticket; the color of the ticket follows it.
     pub priority: bool,
+    /// A banner drawn by the bot at the top of every ticket's first
+    /// message: the ticket number, its topic and its priority.
+    pub intro_banner: bool,
     /// Picture (`https://`) at the top of every ticket's first message.
     pub image: String,
     /// Picture (`https://`) shown above the panel, in its own block.
@@ -1130,8 +1154,9 @@ impl Resources {
 
     /// Components Discord counts for this message (see the bot's layout).
     pub fn components(&self) -> usize {
-        // Container, title and text, footer (separator and text).
-        let mut count = 2 + usize::from(!self.image.is_empty());
+        // Container, title and text (the banner's picture), footer
+        // (separator and text).
+        let mut count = 2 + usize::from(!self.image.is_empty() || self.look.banner);
         if !self.footer.is_empty() {
             count += 2;
         }
@@ -1209,6 +1234,7 @@ impl Default for Tickets {
             questions: false,
             redirects: Vec::new(),
             priority: true,
+            intro_banner: false,
             image: String::new(),
             panel_image: String::new(),
             greeting: String::new(),
@@ -1529,6 +1555,7 @@ impl GuildConfig {
         self.rules.look.sanitize();
         self.rules.verify_look.sanitize();
         self.tickets.look.sanitize();
+        self.style.color = parse_color(&self.style.color).unwrap_or_default();
         self.role_panel.look.sanitize();
         self.releases.look.sanitize();
         self.todo.look.sanitize();

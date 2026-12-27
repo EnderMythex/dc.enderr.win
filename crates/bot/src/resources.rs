@@ -12,17 +12,25 @@ use crate::ui::{self, Msg};
 /// footer.
 pub fn panel(config: &GuildConfig) -> Msg {
     let resources = &config.resources;
-    let color = resources.look.color_or(ui::WHITE);
+    let look = &resources.look;
+    let color = look.color_or(ui::WHITE);
     let mut blocks: Vec<Value> = Vec::new();
-    if !resources.image.is_empty() {
-        blocks.push(ui::gallery(&resources.image));
+    if look.banner {
+        // The title is drawn on the banner (see `ui::panel_card`).
+        if !resources.text.is_empty() {
+            blocks.push(ui::text(resources.text.clone()));
+        }
+    } else {
+        if !resources.image.is_empty() {
+            blocks.push(ui::gallery(&resources.image));
+        }
+        let mut heading = format!("# {}", resources.title.replace('\n', " "));
+        if !resources.text.is_empty() {
+            heading.push('\n');
+            heading.push_str(&resources.text);
+        }
+        blocks.push(ui::text(heading));
     }
-    let mut heading = format!("# {}", resources.title.replace('\n', " "));
-    if !resources.text.is_empty() {
-        heading.push('\n');
-        heading.push_str(&resources.text);
-    }
-    blocks.push(ui::text(heading));
     for (name, links) in resources.sections() {
         blocks.push(ui::separator());
         if !name.is_empty() {
@@ -50,7 +58,13 @@ pub fn panel(config: &GuildConfig) -> Msg {
         blocks.push(ui::separator());
         blocks.push(ui::text(format!("-# {}", resources.footer)));
     }
-    Msg::card(color, blocks)
+    if look.banner {
+        ui::panel_card(look, &resources.title, blocks)
+    } else if look.hide_bar {
+        Msg::card(color, blocks).without_bar()
+    } else {
+        Msg::card(color, blocks)
+    }
 }
 
 #[cfg(test)]

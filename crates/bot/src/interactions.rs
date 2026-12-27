@@ -55,6 +55,11 @@ impl Ctx {
         crate::lang::Lang::from_locale(&self.locale)
     }
 
+    /// The server's message style (none in private messages).
+    fn style(&self) -> crate::ui::Style {
+        self.app.api.style_of_guild(&self.guild_id)
+    }
+
     pub fn config(&self) -> Arc<GuildConfig> {
         self.app.config(&self.guild_id)
     }
@@ -109,7 +114,7 @@ impl Ctx {
 
     /// An extra message after the answer, visible to everyone.
     pub async fn followup(&self, msg: Msg) {
-        let msg = msg.finish().await;
+        let msg = msg.finish().await.styled(&self.style());
         let path = format!("/webhooks/{}/{}", self.app.app_id(), self.token);
         if let Err(error) = self
             .app
@@ -138,7 +143,7 @@ impl Ctx {
 
     /// Answers the interaction, or fills in the deferred answer.
     pub async fn reply(&self, msg: Msg) {
-        let msg = msg.finish().await;
+        let msg = msg.finish().await.styled(&self.style());
         if self.deferred.load(Ordering::Relaxed) {
             // Whether the answer is private was decided when deferring.
             let mut msg = msg;
@@ -164,7 +169,7 @@ impl Ctx {
 
     /// Replaces the message the clicked button belongs to.
     pub async fn update(&self, msg: Msg) {
-        let mut msg = msg.finish().await;
+        let mut msg = msg.finish().await.styled(&self.style());
         msg.ephemeral = false;
         self.callback(json!({ "type": 7, "data": msg.payload() }), &msg.files)
             .await;

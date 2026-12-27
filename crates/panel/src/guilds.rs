@@ -32,6 +32,7 @@ use crate::{
 /// Sections of a server's configuration: `(path segment, label)`.
 pub const MODULES: &[(&str, &str)] = &[
     ("admins", "Admins"),
+    ("style", "Message style"),
     ("welcome", "Welcome"),
     ("rules", "Rules"),
     ("verification", "Verification"),
@@ -271,6 +272,8 @@ pub struct GuildForm {
     log_channels: Option<String>,
     log_members: Option<String>,
     log_moderation: Option<String>,
+    hide_bar: Option<String>,
+    intro_banner: Option<String>,
     priority: Option<String>,
     image_url: String,
     panel_image: String,
@@ -328,6 +331,7 @@ fn look_of(form: &GuildForm) -> dc_core::guild::Look {
         banner: form.banner.is_some(),
         label: form.look_label.clone(),
         subtitle: form.look_subtitle.clone(),
+        hide_bar: form.hide_bar.is_some(),
     }
 }
 
@@ -341,6 +345,12 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
         "verification" => config.rules.verify_look = look,
         "tickets" => config.tickets.look = look,
         "resources" => config.resources.look = look,
+        "style" => {
+            config.style = dc_core::guild::MessageStyle {
+                color: look.color,
+                hide_bar: look.hide_bar,
+            }
+        }
         "roles" => config.role_panel.look = look,
         "todo" => config.todo.look = look,
         "releases" => config.releases.look.color = look.color,
@@ -396,6 +406,7 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
             config.tickets.max_open = number(&form.max_open, 1);
             config.tickets.questions = form.questions.is_some();
             config.tickets.priority = form.priority.is_some();
+            config.tickets.intro_banner = form.intro_banner.is_some();
             config.tickets.image = form.image_url.clone();
             config.tickets.panel_image = form.panel_image.clone();
             config.tickets.greeting = form.greeting.clone();
@@ -1274,9 +1285,28 @@ pub async fn preview(
             let color = config.releases.look.color_or(0x6F9CFF);
             cards::hero("New version", &title, "Nov 11, 2026, 02:52 UTC", color)
         }
+        "ticket-intro.png" => {
+            let config = GuildConfig::load(&def.dir, &guild_id)?;
+            let tickets = &config.tickets;
+            let (_, english, _, priority_color) =
+                dc_core::guild::TICKET_PRIORITIES[dc_core::guild::DEFAULT_PRIORITY];
+            let color = if tickets.priority {
+                priority_color
+            } else {
+                tickets.look.color_or(0xEDEDED)
+            };
+            let subtitle = if tickets.priority {
+                format!("Priority: {english}")
+            } else {
+                String::new()
+            };
+            let topic = tickets.topics.first().map_or("New ticket", String::as_str);
+            cards::hero("Ticket #0001", topic, &subtitle, color)
+        }
         "banner-rules.png"
         | "banner-verification.png"
         | "banner-tickets.png"
+        | "banner-resources.png"
         | "banner-roles.png"
         | "banner-todo.png" => {
             let config = GuildConfig::load(&def.dir, &guild_id)?;
@@ -1287,6 +1317,7 @@ pub async fn preview(
                 }
                 "banner-tickets.png" => (&config.tickets.look, &config.tickets.title),
                 "banner-todo.png" => (&config.todo.look, &config.todo.title),
+                "banner-resources.png" => (&config.resources.look, &config.resources.title),
                 _ => (&config.role_panel.look, &config.role_panel.title),
             };
             let label = if look.label.is_empty() {
