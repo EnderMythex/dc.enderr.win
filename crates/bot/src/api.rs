@@ -69,6 +69,9 @@ pub struct Api {
     routes: std::sync::Arc<std::sync::Mutex<Routes>>,
 }
 
+/// Channels remembered for the message style, at most.
+const MAX_ROUTES: usize = 100_000;
+
 #[derive(Default)]
 struct Routes {
     channels: std::collections::HashMap<String, String>,
@@ -99,8 +102,18 @@ impl Api {
         }
         let mut routes = self.routes.lock().unwrap();
         if routes.channels.get(channel).map(String::as_str) != Some(guild) {
+            // Threads pile up over months: start over past a cap (channels
+            // are noted again as soon as something happens in them).
+            if routes.channels.len() >= MAX_ROUTES {
+                routes.channels.clear();
+            }
             routes.channels.insert(channel.to_owned(), guild.to_owned());
         }
+    }
+
+    /// A channel or thread was deleted.
+    pub fn forget_channel(&self, channel: &str) {
+        self.routes.lock().unwrap().channels.remove(channel);
     }
 
     /// The message style of a server (from its configuration).

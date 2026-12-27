@@ -46,6 +46,12 @@ use crate::{AppState, bridge, error::AppError, views};
 const LIFETIME: Duration = Duration::from_secs(600);
 const MAX_ATTEMPTS: u32 = 5;
 const MAX_CHALLENGES: usize = 10_000;
+/// Per member, over `BUDGET_WINDOW`: wrong answers allowed across all their
+/// captchas, and captchas they may start. Without it a slide captcha (a few
+/// percent per guess) could be passed by starting over and over.
+const MAX_WRONG: u32 = 10;
+const MAX_STARTS: u32 = 10;
+const BUDGET_WINDOW: Duration = Duration::from_secs(30 * 60);
 
 enum Puzzle {
     /// Characters to type, drawn on an image.
@@ -118,28 +124,113 @@ struct Challenge {
     expires: Instant,
 }
 
+/// What a member did lately: when the window began, captchas started and
+/// wrong answers given since.
+#[derive(Clone, Copy)]
+struct Budget {
+    since: Instant,
+    starts: u32,
+    wrong: u32,
+}
+
+impl Budget {
+    fn spent(&self) -> bool {
+        self.starts > MAX_STARTS || self.wrong >= MAX_WRONG
+    }
+
+    fn wait(&self, now: Instant) -> Duration {
+        BUDGET_WINDOW.saturating_sub(now.duration_since(self.since))
+    }
+}
+
+#[derive(Default)]
+struct Store {
+    /// Captchas waiting for an answer, by their random token.
+    live: HashMap<String, Challenge>,
+    /// Budgets of the members, by `slug/guild/user`.
+    budgets: HashMap<String, Budget>,
+}
+
+fn member_key(slug: &str, guild_id: &str, user_id: &str) -> String {
+    format!("{slug}/{guild_id}/{user_id}")
+}
+
+/// Removes the `count` entries with the smallest `rank` (memory cap): the
+/// oldest ones, never everything, so a flood cannot wipe everyone's state.
+fn drop_lowest<V, K: Ord>(map: &mut HashMap<String, V>, count: usize, rank: impl Fn(&V) -> K) {
+    let mut ranked: Vec<(K, String)> = map
+        .iter()
+        .map(|(key, value)| (rank(value), key.clone()))
+        .collect();
+    ranked.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    for (_, key) in ranked.into_iter().take(count) {
+        map.remove(&key);
+    }
+}
+
+/// How an answer went.
+enum Answered {
+    Passed {
+        guild_id: String,
+        user_id: String,
+    },
+    Wrong {
+        left: u32,
+        next: Value,
+    },
+    /// No attempt left on this captcha: start over.
+    Exhausted,
+    /// Too many wrong answers lately: wait before trying again.
+    Blocked {
+        guild_id: String,
+        user_id: String,
+        wait: Duration,
+    },
+}
+
 /// Captchas waiting for an answer, by their random token.
 #[derive(Clone, Default)]
-pub struct Challenges(Arc<Mutex<HashMap<String, Challenge>>>);
+pub struct Challenges(Arc<Mutex<Store>>);
 
 impl Challenges {
+    /// A new captcha for this member, replacing their previous one. `Err`
+    /// with the time left to wait when they used up their budget.
     fn create(
         &self,
         (slug, guild_id, user_id): (&str, &str, &str),
         style: &str,
         picture: Option<&[u8]>,
-    ) -> (String, Value) {
-        let mut all = self.0.lock().unwrap();
-        all.retain(|_, challenge| challenge.expires > Instant::now());
-        // One challenge per member and server, and a hard cap on memory.
-        all.retain(|_, c| !(c.slug == slug && c.guild_id == guild_id && c.user_id == user_id));
-        if all.len() >= MAX_CHALLENGES {
-            all.clear();
+    ) -> Result<(String, Value), Duration> {
+        let now = Instant::now();
+        let mut store = self.0.lock().unwrap();
+        let Store { live, budgets } = &mut *store;
+
+        budgets.retain(|_, budget| now.duration_since(budget.since) < BUDGET_WINDOW);
+        let member = member_key(slug, guild_id, user_id);
+        if !budgets.contains_key(&member) && budgets.len() >= MAX_CHALLENGES * 4 {
+            drop_lowest(budgets, MAX_CHALLENGES / 10, |budget| budget.since);
+        }
+        let budget = budgets.entry(member).or_insert(Budget {
+            since: now,
+            starts: 0,
+            wrong: 0,
+        });
+        budget.starts += 1;
+        if budget.spent() {
+            budget.starts = budget.starts.min(MAX_STARTS + 1);
+            return Err(budget.wait(now));
+        }
+
+        live.retain(|_, challenge| challenge.expires > now);
+        // One challenge per member and server.
+        live.retain(|_, c| !(c.slug == slug && c.guild_id == guild_id && c.user_id == user_id));
+        if live.len() >= MAX_CHALLENGES {
+            drop_lowest(live, MAX_CHALLENGES / 10, |challenge| challenge.expires);
         }
         let token = random_token(24);
         let puzzle = Puzzle::new(style, picture);
         let description = puzzle.describe();
-        all.insert(
+        live.insert(
             token.clone(),
             Challenge {
                 slug: slug.to_owned(),
@@ -148,22 +239,81 @@ impl Challenges {
                 style: style.to_owned(),
                 puzzle,
                 attempts: 0,
-                expires: Instant::now() + LIFETIME,
+                expires: now + LIFETIME,
             },
         );
-        (token, description)
+        Ok((token, description))
+    }
+
+    /// Checks an answer. `None` when the captcha expired or does not exist.
+    /// A wrong answer burns the captcha (a new picture comes) and counts in
+    /// the member's budget.
+    fn answer(
+        &self,
+        slug: &str,
+        token: &str,
+        answer: &str,
+        picture: Option<&[u8]>,
+    ) -> Option<Answered> {
+        let now = Instant::now();
+        let mut store = self.0.lock().unwrap();
+        let Store { live, budgets } = &mut *store;
+        let challenge = live
+            .get_mut(token)
+            .filter(|c| c.slug == slug && c.expires > now)?;
+        let (guild_id, user_id) = (challenge.guild_id.clone(), challenge.user_id.clone());
+        if challenge.puzzle.solved_by(answer) {
+            live.remove(token);
+            return Some(Answered::Passed { guild_id, user_id });
+        }
+        challenge.attempts += 1;
+        challenge.puzzle = Puzzle::new(&challenge.style, picture);
+        let left = MAX_ATTEMPTS.saturating_sub(challenge.attempts);
+        let next = challenge.puzzle.describe();
+
+        let budget = budgets
+            .entry(member_key(slug, &guild_id, &user_id))
+            .or_insert(Budget {
+                since: now,
+                starts: 1,
+                wrong: 0,
+            });
+        budget.wrong += 1;
+        if budget.spent() {
+            let wait = budget.wait(now);
+            live.remove(token);
+            return Some(Answered::Blocked {
+                guild_id,
+                user_id,
+                wait,
+            });
+        }
+        if left == 0 {
+            live.remove(token);
+            return Some(Answered::Exhausted);
+        }
+        Some(Answered::Wrong { left, next })
     }
 
     /// Runs `f` on a live challenge of that bot.
     fn with<T>(&self, slug: &str, token: &str, f: impl FnOnce(&mut Challenge) -> T) -> Option<T> {
-        let mut all = self.0.lock().unwrap();
-        let challenge = all.get_mut(token)?;
+        let mut store = self.0.lock().unwrap();
+        let challenge = store.live.get_mut(token)?;
         (challenge.slug == slug && challenge.expires > Instant::now()).then(|| f(challenge))
     }
 
     fn remove(&self, token: &str) {
-        self.0.lock().unwrap().remove(token);
+        self.0.lock().unwrap().live.remove(token);
     }
+}
+
+/// Answer when a member used up their budget of captchas.
+fn too_many_tries(slug: &str, guild_id: &str, user_id: &str, wait: Duration) -> Json<Value> {
+    tracing::warn!(bot = %slug, guild = %guild_id, user = %user_id, "verification: too many tries, member paused");
+    let minutes = wait.as_secs().div_ceil(60).max(1);
+    restart(&format!(
+        "Too many tries. Wait {minutes} minute(s), then click Verify on the server again."
+    ))
 }
 
 /// The bot and its token, by slug or by application id (the shared
@@ -330,11 +480,15 @@ pub async fn session(
     let user = state.discord.oauth_user(&access_token).await?;
     let style = &config.rules.captcha_style;
     let picture = captcha_picture(&state, &def.slug);
-    let (challenge, description) = state.challenges.create(
+    let created = state.challenges.create(
         (&def.slug, &body.guild_id, &user.id),
         style,
         picture.as_deref(),
     );
+    let (challenge, description) = match created {
+        Ok(created) => created,
+        Err(wait) => return Ok(too_many_tries(&def.slug, &body.guild_id, &user.id, wait)),
+    };
     let name = user.global_name.unwrap_or(user.username);
     let mut answer = started(challenge, description, &name);
     answer.0["bot"] = json!(def.name);
@@ -370,12 +524,20 @@ pub async fn link_session(
         .map(|user| user.global_name.unwrap_or(user.username))
         .unwrap_or_else(|_| "there".into());
     let picture = captcha_picture(&state, &def.slug);
-    let (challenge, description) = state.challenges.create(
+    let created = state.challenges.create(
         (&def.slug, &claims.guild_id, &claims.user_id),
         &config.rules.captcha_style,
         picture.as_deref(),
     );
-    Ok(started(challenge, description, &name))
+    match created {
+        Ok((challenge, description)) => Ok(started(challenge, description, &name)),
+        Err(wait) => Ok(too_many_tries(
+            &def.slug,
+            &claims.guild_id,
+            &claims.user_id,
+            wait,
+        )),
+    }
 }
 
 #[derive(Deserialize)]
@@ -477,37 +639,22 @@ pub async fn answer(
     let slug = def.slug.clone();
     let picture = captcha_picture(&state, &slug);
 
-    enum Outcome {
-        Passed { guild_id: String, user_id: String },
-        Wrong { left: u32, next: Value },
-    }
-    let outcome = state.challenges.with(&slug, &body.token, |challenge| {
-        if challenge.puzzle.solved_by(&body.answer) {
-            return Outcome::Passed {
-                guild_id: challenge.guild_id.clone(),
-                user_id: challenge.user_id.clone(),
-            };
-        }
-        // A wrong answer burns the captcha, so it cannot be guessed by trying.
-        challenge.attempts += 1;
-        challenge.puzzle = Puzzle::new(&challenge.style, picture.as_deref());
-        Outcome::Wrong {
-            left: MAX_ATTEMPTS.saturating_sub(challenge.attempts),
-            next: challenge.puzzle.describe(),
-        }
-    });
-
+    let outcome = state
+        .challenges
+        .answer(&slug, &body.token, &body.answer, picture.as_deref());
     match outcome {
         None => Ok(restart(
             "This verification expired. Click Verify on the server again.",
         )),
-        Some(Outcome::Wrong { left: 0, .. }) => {
-            state.challenges.remove(&body.token);
-            Ok(restart(
-                "Too many wrong answers. Click Verify on the server again.",
-            ))
-        }
-        Some(Outcome::Wrong { left, next }) => {
+        Some(Answered::Exhausted) => Ok(restart(
+            "Too many wrong answers. Click Verify on the server again.",
+        )),
+        Some(Answered::Blocked {
+            guild_id,
+            user_id,
+            wait,
+        }) => Ok(too_many_tries(&slug, &guild_id, &user_id, wait)),
+        Some(Answered::Wrong { left, next }) => {
             let mut answer = json!({
                 "ok": false, "newImage": true,
                 "error": format!("Not quite. {left} attempt(s) left."),
@@ -517,8 +664,7 @@ pub async fn answer(
             }
             Ok(Json(answer))
         }
-        Some(Outcome::Passed { guild_id, user_id }) => {
-            state.challenges.remove(&body.token);
+        Some(Answered::Passed { guild_id, user_id }) => {
             let request = Request::Verify {
                 guild_id: guild_id.clone(),
                 user_id: user_id.clone(),
@@ -543,8 +689,12 @@ mod tests {
     #[test]
     fn challenges_are_scoped_and_replaced() {
         let challenges = Challenges::default();
-        let (first, _) = challenges.create(("sang", GUILD, "42"), "text", None);
-        let (second, _) = challenges.create(("sang", GUILD, "42"), "text", None);
+        let (first, _) = challenges
+            .create(("sang", GUILD, "42"), "text", None)
+            .unwrap();
+        let (second, _) = challenges
+            .create(("sang", GUILD, "42"), "text", None)
+            .unwrap();
         assert_ne!(first, second);
         // A new challenge for the same member replaces the previous one.
         assert!(challenges.with("sang", &first, |_| ()).is_none());
@@ -559,15 +709,139 @@ mod tests {
     #[test]
     fn expired_challenges_are_ignored() {
         let challenges = Challenges::default();
-        let (token, _) = challenges.create(("sang", GUILD, "42"), "text", None);
+        let (token, _) = challenges
+            .create(("sang", GUILD, "42"), "text", None)
+            .unwrap();
         challenges
             .0
             .lock()
             .unwrap()
+            .live
             .get_mut(&token)
             .unwrap()
             .expires = Instant::now() - Duration::from_secs(1);
         assert!(challenges.with("sang", &token, |_| ()).is_none());
+    }
+
+    /// Ages every budget past its window.
+    fn end_windows(challenges: &Challenges) {
+        for budget in challenges.0.lock().unwrap().budgets.values_mut() {
+            budget.since = Instant::now() - BUDGET_WINDOW - Duration::from_secs(1);
+        }
+    }
+
+    #[test]
+    fn starting_over_has_a_budget() {
+        let challenges = Challenges::default();
+        for _ in 0..MAX_STARTS {
+            assert!(
+                challenges
+                    .create(("sang", GUILD, "42"), "slide", None)
+                    .is_ok()
+            );
+        }
+        // One more: refused, with the time left to wait.
+        let wait = challenges
+            .create(("sang", GUILD, "42"), "slide", None)
+            .unwrap_err();
+        assert!(wait > Duration::ZERO && wait <= BUDGET_WINDOW);
+        // Other members, servers and bots are not affected.
+        assert!(
+            challenges
+                .create(("sang", GUILD, "43"), "slide", None)
+                .is_ok()
+        );
+        assert!(
+            challenges
+                .create(("sang", "1", "42"), "slide", None)
+                .is_ok()
+        );
+        assert!(
+            challenges
+                .create(("other", GUILD, "42"), "slide", None)
+                .is_ok()
+        );
+        // Once the window is over, the member can try again.
+        end_windows(&challenges);
+        assert!(
+            challenges
+                .create(("sang", GUILD, "42"), "slide", None)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn wrong_answers_have_a_budget_across_captchas() {
+        let challenges = Challenges::default();
+        let member = ("sang", GUILD, "42");
+        let mut wrong = 0;
+        let mut token = challenges.create(member, "text", None).unwrap().0;
+        let blocked = loop {
+            match challenges.answer("sang", &token, "nope", None) {
+                Some(Answered::Wrong { left, .. }) => {
+                    assert!(left > 0);
+                    wrong += 1;
+                }
+                // Out of attempts on this captcha: the member starts over.
+                Some(Answered::Exhausted) => {
+                    wrong += 1;
+                    token = challenges.create(member, "text", None).unwrap().0;
+                }
+                Some(Answered::Blocked { wait, .. }) => break wait,
+                other => panic!("unexpected outcome: {}", other.is_some()),
+            }
+        };
+        assert_eq!(wrong + 1, MAX_WRONG);
+        assert!(blocked > Duration::ZERO);
+        // The captcha is gone and a new one is refused until the window ends.
+        assert!(challenges.answer("sang", &token, "nope", None).is_none());
+        assert!(challenges.create(member, "text", None).is_err());
+        end_windows(&challenges);
+        let token = challenges.create(member, "text", None).unwrap().0;
+        let code = match &challenges.0.lock().unwrap().live[&token].puzzle {
+            Puzzle::Text(code) => code.clone(),
+            Puzzle::Slide { .. } => unreachable!(),
+        };
+        assert!(matches!(
+            challenges.answer("sang", &token, &code.to_lowercase(), None),
+            Some(Answered::Passed { .. })
+        ));
+        // A solved captcha cannot be used twice.
+        assert!(challenges.answer("sang", &token, &code, None).is_none());
+    }
+
+    #[test]
+    fn a_full_store_keeps_the_newest_captchas() {
+        let challenges = Challenges::default();
+        let (kept, _) = challenges
+            .create(("sang", GUILD, "1"), "text", None)
+            .unwrap();
+        {
+            let mut store = challenges.0.lock().unwrap();
+            let template = store.live.get(&kept).map(|c| c.expires).unwrap();
+            for index in 0..MAX_CHALLENGES {
+                store.live.insert(
+                    format!("old{index}"),
+                    Challenge {
+                        slug: "sang".into(),
+                        guild_id: GUILD.into(),
+                        user_id: format!("9{index}"),
+                        style: "text".into(),
+                        puzzle: Puzzle::Text("AAAAA".into()),
+                        attempts: 0,
+                        // All older than the first one.
+                        expires: template - Duration::from_secs(1),
+                    },
+                );
+            }
+        }
+        let (newest, _) = challenges
+            .create(("sang", GUILD, "2"), "text", None)
+            .unwrap();
+        let store = challenges.0.lock().unwrap();
+        // Only the ones closest to expiring were dropped, not everything.
+        assert!(store.live.contains_key(&kept) && store.live.contains_key(&newest));
+        assert!(store.live.len() > MAX_CHALLENGES / 2);
     }
 
     #[test]

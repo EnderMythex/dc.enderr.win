@@ -18,7 +18,7 @@ use crate::{
     auth::Session,
     discord::{Channel, Discord, Guild, GuildContext, Role},
     docker::{ActionError, HealthState, LogLine, Status},
-    guilds::{BACKUP, DANGER, MODULES},
+    guilds::{BACKUP, DANGER, HOME, MODULES},
     routes::BotView,
 };
 
@@ -46,15 +46,34 @@ static THEME_SCRIPT: LazyLock<String> = LazyLock::new(|| {
     format!("/assets/theme.js?v={}", &hash[..12])
 });
 
-const ICON_SUN: &str = r#"<svg class="sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>"#;
-const ICON_MOON: &str = r#"<svg class="moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>"#;
+// Line icons (24×24, drawn with the current color): the paths only.
+const ICON_SEARCH: &str = r#"<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>"#;
+const ICON_APPEARANCE: &str = r#"<path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A4.6 4.6 0 0 0 21 9.8C21 6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7" r="1"/>"#;
+const ICON_MOON_LINE: &str = r#"<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>"#;
+const ICON_SPARK: &str = r#"<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>"#;
+const ICON_LOGOUT: &str = r#"<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>"#;
+const ICON_LOGOUT_ALL: &str =
+    r#"<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12h6"/>"#;
+const ICON_CARET: &str = r#"<path d="M6 9l6 6 6-6"/>"#;
+const ICON_CLOSE: &str = r#"<path d="M6 6l12 12M18 6L6 18"/>"#;
+const ICON_HOME: &str = r#"<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>"#;
+const ICON_SWITCH: &str = r#"<path d="M7 7h13l-4-4M17 17H4l4 4"/>"#;
+const ICON_CHECK_CIRCLE: &str = r#"<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>"#;
+const ICON_BOT: &str = r#"<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9.5 16h5"/>"#;
+const ICON_TERMINAL: &str =
+    r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>"#;
+const ICON_SLASH: &str =
+    r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 8l-4 8"/>"#;
+const ICON_GEAR: &str = r#"<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>"#;
+const ICON_SERVERS: &str = r#"<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>"#;
+const ICON_GRID: &str = r#"<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>"#;
 
-/// Switches between the dark and the light theme (app.js).
-fn theme_toggle() -> Markup {
+/// A line icon (see the `ICON_*` paths above). Only constant markup.
+fn line_icon(paths: &'static str, size: u32) -> Markup {
     html! {
-        button.icon-btn.theme-toggle type="button" data-theme-toggle
-            title="Switch the theme" aria-label="Switch between the dark and the light theme" {
-            (PreEscaped(ICON_MOON)) (PreEscaped(ICON_SUN))
+        svg viewBox="0 0 24 24" width=(size) height=(size) fill="none" stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+            (PreEscaped(paths))
         }
     }
 }
@@ -359,6 +378,7 @@ fn app_page(
     body: Markup,
 ) -> Markup {
     let user = &session.user;
+    let avatar = avatar_url(&user.id, user.avatar.as_deref());
     document(
         title,
         "",
@@ -368,15 +388,50 @@ fn app_page(
                     div.bar {
                         a.brand href="/dashboard" { (icon(ICON_LOGO)) span { (BRAND) } }
                         div.account {
+                            // Shown when the page has a search (server pages).
+                            button.search-btn type="button" data-palette-open aria-label="Search settings" {
+                                (line_icon(ICON_SEARCH, 15)) span { "Search settings…" } kbd data-shortcut { "Ctrl K" }
+                            }
                             (notes_link())
-                            (theme_toggle())
+                            button.icon-btn.js-only type="button" data-appearance-open
+                                title="Appearance" aria-label="Appearance" {
+                                (line_icon(ICON_APPEARANCE, 17))
+                            }
                             @if session.is_admin { span.tag { "Admin" } }
-                            img.avatar.sm src=(avatar_url(&user.id, user.avatar.as_deref()))
-                                alt="" width="28" height="28";
-                            span.account-name { (user.display_name()) }
-                            form method="post" action="/auth/logout" {
-                                (csrf_field(session))
-                                button.btn.ghost.small type="submit" { "Log out" }
+                            details.menu {
+                                summary.menu-trigger aria-label="Account menu" {
+                                    img.avatar.sm src=(avatar) alt="" width="28" height="28";
+                                    span.account-name { (user.display_name()) }
+                                    span.caret { (line_icon(ICON_CARET, 14)) }
+                                }
+                                div.menu-panel {
+                                    div.menu-user {
+                                        img.avatar.sm src=(avatar) alt="" width="28" height="28";
+                                        div.row-text {
+                                            strong { (user.display_name()) }
+                                            span.mono.muted { (user.id) }
+                                        }
+                                    }
+                                    button.menu-item.js-only type="button" data-appearance-open {
+                                        (line_icon(ICON_APPEARANCE, 16)) "Appearance"
+                                    }
+                                    button.menu-item.js-only type="button" data-theme-toggle {
+                                        (line_icon(ICON_MOON_LINE, 16)) "Switch the theme"
+                                    }
+                                    a.menu-item href="/patch-notes" { (line_icon(ICON_SPARK, 16)) "Patch notes" }
+                                    div.menu-sep {}
+                                    form method="post" action="/auth/logout" {
+                                        (csrf_field(session))
+                                        button.menu-item type="submit" { (line_icon(ICON_LOGOUT, 16)) "Log out" }
+                                    }
+                                    form method="post" action="/auth/logout-all" {
+                                        (csrf_field(session))
+                                        button.menu-item.danger type="submit"
+                                            title="Ends the sessions of your account on every device" {
+                                            (line_icon(ICON_LOGOUT_ALL, 16)) "Log out everywhere"
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -393,8 +448,120 @@ fn app_page(
                 (rule())
                 (footer())
             }
+            (appearance_sheet())
         },
     )
+}
+
+/// Accent colors of the Appearance panel (their swatches are in app.css).
+const ACCENTS: &[(&str, &str)] = &[
+    ("blurple", "Blurple"),
+    ("violet", "Violet"),
+    ("pink", "Pink"),
+    ("red", "Red"),
+    ("orange", "Orange"),
+    ("amber", "Amber"),
+    ("green", "Green"),
+    ("teal", "Teal"),
+    ("sky", "Sky"),
+    ("mono", "Black and white"),
+];
+
+/// The Appearance panel: how the panel looks in this browser (app.js).
+fn appearance_sheet() -> Markup {
+    let choice = |key: &str, options: &[(&str, &str)]| {
+        html! {
+            div.seg role="group" data-look=(key) {
+                @for (value, label) in options {
+                    button type="button" data-value=(value) aria-pressed="false" { (label) }
+                }
+            }
+        }
+    };
+    html! {
+        dialog.sheet.appearance aria-labelledby="appearance-title" {
+            div.sheet-box {
+                div.sheet-head {
+                    div {
+                        h2 #appearance-title { "Appearance" }
+                        p { "Make the panel yours. Saved in this browser." }
+                    }
+                    button.icon-btn.plain type="button" data-close aria-label="Close" { (line_icon(ICON_CLOSE, 16)) }
+                }
+                div.sheet-body {
+                    section.look-group {
+                        h3 { "Theme" }
+                        (choice("theme", &[("system", "System"), ("light", "Light"), ("dark", "Dark")]))
+                    }
+                    section.look-group data-look="accent" {
+                        h3 { "Accent color" span { "Buttons, switches, highlights" } }
+                        div.swatches {
+                            @for (value, label) in ACCENTS {
+                                button.swatch type="button" data-value=(value) title=(label)
+                                    aria-label=(label) aria-pressed="false" {}
+                            }
+                        }
+                        label.custom-color {
+                            span { "Your own color" }
+                            code data-look-hex { "#5865f2" }
+                            input type="color" data-look-custom value="#5865f2" aria-label="Your own color";
+                        }
+                    }
+                    section.look-group {
+                        h3 { "Density" span { "Space around things" } }
+                        (choice("density", &[("comfortable", "Comfortable"), ("compact", "Compact")]))
+                    }
+                    section.look-group {
+                        h3 { "Corners" }
+                        (choice("radius", &[("round", "Round"), ("soft", "Soft"), ("sharp", "Sharp")]))
+                    }
+                    section.look-group {
+                        h3 { "Size" span { "Text and controls" } }
+                        (choice("size", &[("small", "Small"), ("normal", "Normal"), ("large", "Large")]))
+                    }
+                    section.look-group {
+                        h3 { "Contrast" span { "Stronger lines and secondary text" } }
+                        (choice("contrast", &[("normal", "Normal"), ("high", "High")]))
+                    }
+                    section.look-group {
+                        h3 { "Live preview" span { "On wide screens" } }
+                        (choice("preview", &[("side", "Beside the form"), ("below", "Below the form")]))
+                    }
+                    section.look-group {
+                        h3 { "Background glow" }
+                        (choice("glow", &[("on", "On"), ("off", "Off")]))
+                    }
+                    section.look-group {
+                        h3 { "Blueprint lines" span { "The dashed frame of the classic look" } }
+                        (choice("lines", &[("off", "Off"), ("on", "On")]))
+                    }
+                    section.look-group {
+                        h3 { "Animations" }
+                        (choice("motion", &[("on", "On"), ("off", "Off")]))
+                    }
+                    div.look-sample aria-hidden="true" {
+                        div.look-sample-row {
+                            span.btn.primary { "Save" }
+                            span.btn { "Cancel" }
+                            span.chip.on { "On" }
+                            span.badge.ok { span.dot {} "Online" }
+                        }
+                        div.switch {
+                            span.switch-text {
+                                strong { "A setting" }
+                                span.muted { "Switches, fields and cards follow your choices." }
+                            }
+                            span.switch-track.sample-on {}
+                        }
+                    }
+                }
+                div.sheet-foot {
+                    button.btn.ghost type="button" data-look-reset { "Reset to default" }
+                    button.btn.primary type="button" data-close { "Done" }
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- public pages
@@ -509,6 +676,7 @@ pub fn dashboard(
     let head = html! {
         p.eyebrow { "Dashboard" }
         h1 { "Your bots" }
+        p.muted { "Welcome back, " (session.user.display_name()) ". Pick a bot to manage it." }
         div.dash-stats {
             div.dash-stat { span.dash-stat-value { (bots.len()) } span.dash-stat-label { @if bots.len() == 1 { "Bot" } @else { "Bots" } } }
             div.dash-stat.ok { span.dash-stat-value { (online) } span.dash-stat-label { "Online" } }
@@ -546,8 +714,8 @@ pub fn dashboard(
                             }
                             (badge(&bot.status))
                         }
-                        p.bot-card-desc {
-                            @if let Some(description) = &bot.def.description { (description) }
+                        @if let Some(description) = &bot.def.description {
+                            p.bot-card-desc { (description) }
                         }
                         @if let Some(usage) = &bot.usage {
                             @let running = matches!(bot.status, Status::Running { .. });
@@ -3021,7 +3189,7 @@ fn danger_zone(session: &Session, base: &str) -> Markup {
     html! {
         form.card.form.danger-zone method="post" action={ (base) "/reset" } {
             (csrf_field(session))
-            h2 { "Danger zone" }
+            h2 { "Reset every setting" }
             p.muted {
                 "Puts every section of this server back to its defaults. The bot takes its "
                 "panels down. This cannot be undone: export the settings first (Backup)."
@@ -3213,6 +3381,7 @@ fn section_icon(id: &str) -> &'static str {
 
 fn section_label(id: &str) -> &'static str {
     match id {
+        HOME => "Overview",
         BACKUP => "Backup",
         DANGER => "Danger zone",
         _ => MODULES
@@ -3224,9 +3393,6 @@ fn section_label(id: &str) -> &'static str {
 
 /// The sections of a server, grouped, with a dot for the ones in use.
 fn side_nav(base: &str, bot: &BotView, config: &GuildConfig, module: &str) -> Markup {
-    let shown = |id: &str| {
-        crate::guilds::module_pack(id).is_none_or(|pack| bot.def.packs.iter().any(|p| p == pack))
-    };
     let link = |id: &str| {
         let active = id == module;
         html! {
@@ -3241,25 +3407,384 @@ fn side_nav(base: &str, bot: &BotView, config: &GuildConfig, module: &str) -> Ma
                     span.state-dot.on[on] title=(if on { "On" } else { "Off" }) {}
                 }
             }
-            @if active && !module_parts(id).is_empty() {
-                div.side-sub {
-                    @for (part, title) in module_parts(id) {
-                        a.side-sublink href={ "#part-" (part) } data-part-link=(part) { (title) }
-                    }
-                }
-            }
         }
     };
+    let home = module == HOME;
     html! {
         nav.side-nav aria-label="Server settings" {
+            a.side-link.active[home] href=(base) aria-current=[home.then_some("page")] {
+                (line_icon(ICON_HOME, 16))
+                span.side-label { "Overview" }
+            }
             @for (group, ids) in NAV_GROUPS {
                 p.side-group { (group) }
-                @for id in ids.iter().filter(|id| shown(id)) { (link(id)) }
+                @for id in ids.iter().filter(|id| module_shown(bot, id)) { (link(id)) }
             }
             div.side-sep {}
             (link(DANGER))
         }
     }
+}
+
+/// Is this section available for this bot (command packs)?
+fn module_shown(bot: &BotView, id: &str) -> bool {
+    crate::guilds::module_pack(id).is_none_or(|pack| bot.def.packs.iter().any(|p| p == pack))
+}
+
+/// Title, icon, one-line summary and state of a section, above its form.
+fn module_head(config: &GuildConfig, module: &str) -> Markup {
+    let icon_paths = if module == HOME {
+        ICON_HOME
+    } else {
+        section_icon(module)
+    };
+    html! {
+        header.module-head {
+            span.module-icon.danger[module == DANGER] {
+                svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+                    (PreEscaped(icon_paths))
+                }
+            }
+            div.module-title {
+                div.module-title-row {
+                    h2.module-name { (section_label(module)) }
+                    @if let Some(on) = section_on(config, module) {
+                        span.chip.on[on] { (if on { "On" } else { "Off" }) }
+                    }
+                }
+                p { (section_description(module)) }
+            }
+        }
+    }
+}
+
+/// An "On" / "Off" chip.
+fn state_chip(on: bool) -> Markup {
+    html! { span.chip.on[on] { (if on { "On" } else { "Off" }) } }
+}
+
+/// What a section is for, in one line (sidebar search, overview cards).
+fn section_description(id: &str) -> &'static str {
+    match id {
+        HOME => "Everything the bot does on this server, at a glance.",
+        "admins" => "Who can use the moderation and settings commands.",
+        "style" => "One color and look for every message of the bot.",
+        "logs" => "Joins, leaves, edits, deletions and moderation, in one channel.",
+        BACKUP => "Export, import and ready-made presets of these settings.",
+        "welcome" => "A message, a card, roles and a DM for every newcomer.",
+        "rules" => "Your rules in a message the bot keeps up to date.",
+        "verification" => "New members prove they are human before they get access.",
+        "roles" => "Buttons members click to take or drop roles.",
+        "levels" => "XP for chatting, level-up messages and role rewards.",
+        "links" => "Links blocked in chat, with a review queue for the staff.",
+        "security" => "Scam links, fake giveaways and hacked accounts, caught.",
+        "automod" => "Discord's own filters: spam, mentions, words, raids.",
+        "reminders" => "Safety tips posted regularly in your channels.",
+        "tickets" => "Private support channels, opened with one click.",
+        "resources" => "A tidy message with all your important links.",
+        "forum" => "An automatic answer under each new forum post.",
+        "todo" => "A shared task list for the staff.",
+        "assistant" => "An AI that answers questions about your project.",
+        "twitch" => "An announcement when your streamers go live.",
+        "releases" => "An announcement for each new GitHub release.",
+        "github" => "Commits, issues and pull requests, posted live.",
+        "status" => "Uptime of your websites and services, always fresh.",
+        "games" => "Live player counts of your Minecraft and Rust servers.",
+        DANGER => "Reset every setting of this server, or make the bot leave.",
+        _ => "",
+    }
+}
+
+/// Extra words that find a section in the search.
+fn section_keywords(id: &str) -> &'static str {
+    match id {
+        "admins" => "staff moderators owners permissions access manage",
+        "style" => "color colour embed bar side look theme appearance",
+        "logs" => "audit journal history record deleted edited join leave",
+        BACKUP => "export import file json preset template copy restore",
+        "welcome" => {
+            "join greet newcomer arrival card image thread dm private message roles mention"
+        }
+        "rules" => "regles reglement charter tos",
+        "verification" => "captcha verify raid human bot check activity slide",
+        "roles" => "self roles buttons reaction pick",
+        "levels" => "xp rank leaderboard experience reward level up",
+        "links" => "url invite block filter allowed domains review",
+        "security" => "anti scam phishing nitro steam giveaway hacked wallet crypto",
+        "automod" => "spam mention words filter raid flood caps",
+        "reminders" => "safety tips scam warning messages",
+        "tickets" => "support help desk staff ticket priority topic transcript",
+        "resources" => "links download website docs useful",
+        "forum" => "post thread auto reply bugs suggestions",
+        "todo" => "tasks staff list kanban",
+        "assistant" => "ai gemini chatbot faq questions answers",
+        "twitch" => "stream live streamer notification",
+        "releases" => "github release version update changelog download",
+        "github" => "commits issues pull requests repository feed",
+        "status" => "uptime monitoring website online offline players",
+        "games" => "minecraft rust server players map query",
+        DANGER => "reset leave delete erase",
+        _ => "",
+    }
+}
+
+/// The search of a server page (Ctrl K): every section, part and page.
+fn palette(base: &str, bot: &BotView, config: &GuildConfig, module: &str) -> Markup {
+    let icon_tile = |paths: &'static str| {
+        html! {
+            span.module-icon {
+                svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+                    (PreEscaped(paths))
+                }
+            }
+        }
+    };
+    let bot_base = format!("/bots/{}", bot.def.slug);
+    let pages: [(&str, String, &str, &'static str); 6] = [
+        (
+            "Bot overview",
+            bot_base.clone(),
+            "Power, invite link, resources",
+            ICON_BOT,
+        ),
+        (
+            "Servers",
+            format!("{bot_base}/servers"),
+            "Every server of the bot",
+            ICON_SERVERS,
+        ),
+        (
+            "Commands",
+            format!("{bot_base}/commands"),
+            "Turn slash commands on or off",
+            ICON_SLASH,
+        ),
+        (
+            "Logs",
+            format!("{bot_base}/logs"),
+            "Console of the bot and panel activity",
+            ICON_TERMINAL,
+        ),
+        (
+            "Bot settings",
+            format!("{bot_base}/settings"),
+            "Name, picture, status, card background",
+            ICON_GEAR,
+        ),
+        (
+            "All bots",
+            "/dashboard".to_owned(),
+            "Back to the dashboard",
+            ICON_GRID,
+        ),
+    ];
+    html! {
+        dialog.palette aria-label="Search settings" {
+            div.palette-box {
+                div.palette-input {
+                    (line_icon(ICON_SEARCH, 18))
+                    input type="search" data-palette-input autocomplete="off" spellcheck="false"
+                        placeholder="Search a setting, a section or a page…" aria-label="Search";
+                    kbd { "Esc" }
+                }
+                div.palette-list role="listbox" aria-label="Results" {
+                    p.palette-group { "This server" }
+                    a.palette-item href=(base) data-swap role="option" data-keywords="home overview start summary" {
+                        (icon_tile(ICON_HOME))
+                        span.palette-text { strong { "Overview" } span { (section_description(HOME)) } }
+                    }
+                    @for (group, ids) in NAV_GROUPS {
+                        p.palette-group { (group) }
+                        @for id in ids.iter().filter(|id| module_shown(bot, id)) {
+                            a.palette-item href={ (base) "/" (id) } data-swap role="option"
+                                data-keywords=(section_keywords(id)) {
+                                (icon_tile(section_icon(id)))
+                                span.palette-text {
+                                    strong { (section_label(id)) }
+                                    span { (section_description(id)) }
+                                }
+                                @if let Some(on) = section_on(config, id) { (state_chip(on)) }
+                            }
+                            @for (part, title) in module_parts(id) {
+                                // A part of this page opens in place; of another, with its page.
+                                a.palette-item href={ (base) "/" (id) "#part-" (part) } role="option"
+                                    data-part-link=[(*id == module).then_some(*part)] {
+                                    (icon_tile(section_icon(id)))
+                                    span.palette-text {
+                                        strong { (title) }
+                                        span { (section_label(id)) " › " (title) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    p.palette-group { "Danger zone" }
+                    a.palette-item href={ (base) "/" (DANGER) } data-swap role="option" data-keywords=(section_keywords(DANGER)) {
+                        (icon_tile(section_icon(DANGER)))
+                        span.palette-text { strong { "Danger zone" } span { (section_description(DANGER)) } }
+                    }
+                    p.palette-group { "Bot" }
+                    @for (label, href, text, paths) in &pages {
+                        a.palette-item href=(href) data-swap role="option" {
+                            (icon_tile(paths))
+                            span.palette-text { strong { (label) } span { (text) } }
+                        }
+                    }
+                }
+                p.palette-empty hidden { "Nothing matches. Try another word." }
+                div.palette-foot {
+                    span { kbd { "↑" } kbd { "↓" } " move" }
+                    span { kbd { "Enter" } " open" }
+                    span { kbd { "Esc" } " close" }
+                }
+            }
+        }
+    }
+}
+
+/// Short suggestions for the overview: what is worth turning on first.
+fn next_steps(config: &GuildConfig) -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut steps = Vec::new();
+    if config.admins.users.is_empty() && config.admins.roles.is_empty() {
+        steps.push((
+            "admins",
+            "Add your staff",
+            "Choose the members or roles that may use the moderation and settings commands.",
+        ));
+    }
+    if !config.rules.verifying() {
+        steps.push((
+            "verification",
+            "Stop raids before they start",
+            "New members prove they are human before they can talk.",
+        ));
+    }
+    if section_on(config, "security") != Some(true) {
+        steps.push((
+            "security",
+            "Turn on the anti-scam",
+            "Phishing links, fake giveaways and hacked accounts are removed on sight.",
+        ));
+    }
+    if !config.logs.enabled {
+        steps.push((
+            "logs",
+            "Keep a log",
+            "Joins, leaves, edits, deletions and moderation in one channel.",
+        ));
+    }
+    if !config.welcome.enabled {
+        steps.push((
+            "welcome",
+            "Welcome new members",
+            "A friendly message with a card when someone joins.",
+        ));
+    }
+    if !config.tickets.enabled {
+        steps.push((
+            "tickets",
+            "Open a support desk",
+            "Members open a private ticket with one click.",
+        ));
+    }
+    steps.truncate(4);
+    steps
+}
+
+/// The overview of a server: setup progress, next steps and every section.
+pub fn guild_home(
+    session: &Session,
+    bot: &BotView,
+    context: &GuildContext,
+    config: &GuildConfig,
+    flash: Option<&str>,
+    error: Option<&str>,
+) -> Markup {
+    let guild = &context.guild;
+    let base = format!("/bots/{}/servers/{}", bot.def.slug, guild.id);
+    let states: Vec<bool> = NAV_GROUPS
+        .iter()
+        .flat_map(|(_, ids)| ids.iter())
+        .filter(|id| module_shown(bot, id))
+        .filter_map(|id| section_on(config, id))
+        .collect();
+    let on = states.iter().filter(|on| **on).count();
+    let steps = next_steps(config);
+    let tile = |paths: &'static str| {
+        html! {
+            span.module-icon {
+                svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
+                    (PreEscaped(paths))
+                }
+            }
+        }
+    };
+    let main = html! {
+        section.card.home-hero {
+            div.home-server {
+                @if let Some(hash) = &guild.icon {
+                    img.avatar src={ (CDN) "/icons/" (guild.id) "/" (hash) ".png?size=128" }
+                        alt="" width="64" height="64";
+                } @else {
+                    span.avatar.placeholder aria-hidden="true" { (guild.name.chars().next().unwrap_or('?')) }
+                }
+                div.row-text {
+                    h2 { (guild.name) }
+                    p {
+                        @if let Some(members) = guild.approximate_member_count {
+                            (thousands(members)) " members · "
+                        }
+                        "managed by " (bot.def.name)
+                    }
+                }
+            }
+            div.home-score {
+                strong { b { (on) } " of " (states.len()) " features on" }
+                div.segments aria-hidden="true" {
+                    @for state in &states { span.on[*state] {} }
+                }
+            }
+        }
+        @if steps.is_empty() {
+            section.card.home-done {
+                (line_icon(ICON_CHECK_CIRCLE, 20))
+                span { "The essentials are set up. Explore the sections below for more." }
+            }
+        } @else {
+            section.card.home-steps {
+                h3 { "Suggested next steps" }
+                @for (id, title, text) in &steps {
+                    a.step href={ (base) "/" (id) } data-swap {
+                        (tile(section_icon(id)))
+                        span.row-text { strong { (title) } span { (text) } }
+                        span.btn.small { "Set up" (icon(ICON_ARROW)) }
+                    }
+                }
+            }
+        }
+        @for (group, ids) in NAV_GROUPS {
+            section.feature-group {
+                h3 { (group) }
+                div.feature-grid {
+                    @for id in ids.iter().filter(|id| module_shown(bot, id)) {
+                        @let state = section_on(config, id);
+                        a.feature-card.on[state == Some(true)] href={ (base) "/" (id) } data-swap {
+                            (tile(section_icon(id)))
+                            span.feature-text {
+                                strong { (section_label(id)) }
+                                span { (section_description(id)) }
+                            }
+                            @if let Some(state) = state { (state_chip(state)) }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    guild_shell(session, bot, context, config, HOME, flash, error, main)
 }
 
 /// One setting changed by an import.
@@ -3349,19 +3874,34 @@ pub fn guild_config(
 ) -> Markup {
     let base = format!("/bots/{}/servers/{}", bot.def.slug, context.guild.id);
     let main = html! {
+        (module_head(config, module))
         @if module == DANGER {
             (danger_zone(session, &base))
         } @else if module == BACKUP {
             (backup(session, &base, &context.guild.name))
         } @else {
-            form.card.form method="post" action={ (base) "/" (module) } data-track {
-                (csrf_field(session))
-                (guild_fields(session.is_admin, module, bot, context, config))
-                div.form-actions {
-                    button.btn.primary type="submit" { "Save" }
+            @let parts = module_parts(module);
+            @if !parts.is_empty() {
+                nav.part-tabs aria-label="Parts of this section" {
+                    @for (part, title) in parts {
+                        a.part-tab href={ "#part-" (part) } data-part-link=(part) { (title) }
+                    }
                 }
             }
-            (guild_preview(session, bot, context, config, module, &base))
+            @let preview = guild_preview(session, bot, context, config, module, &base);
+            @let has_preview = !preview.0.trim().is_empty();
+            div.module-body.has-preview[has_preview] {
+                form.card.form.module-form method="post" action={ (base) "/" (module) } data-track {
+                    (csrf_field(session))
+                    (guild_fields(session.is_admin, module, bot, context, config))
+                    div.form-actions {
+                        button.btn.primary type="submit" { "Save" }
+                    }
+                }
+                @if has_preview {
+                    aside.preview-col aria-label="Preview" { (preview) }
+                }
+            }
         }
     };
     guild_shell(session, bot, context, config, module, flash, error, main)
@@ -3386,31 +3926,45 @@ fn guild_shell(
         @if let Some(message) = error {
             div.notice.bad role="alert" { (message) }
         }
-        div.server-head {
-            @if let Some(hash) = &guild.icon {
-                img.avatar.sq src={ (CDN) "/icons/" (guild.id) "/" (hash) ".png?size=64" }
-                    alt="" width="36" height="36";
-            } @else {
-                span.avatar.sq.placeholder aria-hidden="true" { (guild.name.chars().next().unwrap_or('?')) }
-            }
-            div.row-text {
-                strong { (guild.name) }
-                span.mono.muted { (guild.id) }
-            }
-            a.btn.small href=(servers) { (icon(ICON_BACK)) "All servers" }
-        }
         // Small screens: the sections fold into a menu.
         details.side-menu {
             summary {
-                span.side-group { "Section" }
+                span.side-group { (guild.name) }
                 strong { (section_label(module)) }
             }
             (side_nav(&base, bot, config, module))
         }
         div.guild-layout {
-            (side_nav(&base, bot, config, module))
+            aside.side {
+                div.side-server {
+                    @if let Some(hash) = &guild.icon {
+                        img.avatar.sq src={ (CDN) "/icons/" (guild.id) "/" (hash) ".png?size=64" }
+                            alt="" width="36" height="36";
+                    } @else {
+                        span.avatar.sq.placeholder aria-hidden="true" { (guild.name.chars().next().unwrap_or('?')) }
+                    }
+                    div.row-text {
+                        strong { (guild.name) }
+                        span.muted {
+                            @if let Some(members) = guild.approximate_member_count {
+                                (thousands(members)) " members"
+                            } @else {
+                                span.mono { (guild.id) }
+                            }
+                        }
+                    }
+                    a.icon-btn.plain href=(servers) data-swap title="Other servers" aria-label="Other servers" {
+                        (line_icon(ICON_SWITCH, 16))
+                    }
+                }
+                button.side-search.js-only type="button" data-palette-open {
+                    (line_icon(ICON_SEARCH, 15)) span { "Search settings" } kbd data-shortcut { "Ctrl K" }
+                }
+                (side_nav(&base, bot, config, module))
+            }
             div.guild-main { (main) }
         }
+        (palette(&base, bot, config, module))
     };
     bot_page(session, bot, Tab::Servers, flash, content)
 }
@@ -3694,9 +4248,20 @@ mod render_tests {
             std::fs::write(format!("{dir}/overview.html"), overview).unwrap();
             std::fs::write(format!("{dir}/dashboard.html"), dashboard).unwrap();
         }
+        let home = guild_home(&session, &bot, &context, &config, None, None).into_string();
+        // Progress, suggestions, every section, the search and the
+        // Appearance panel.
+        assert!(home.contains("features on") && home.contains("Suggested next steps"));
+        assert!(home.contains("dialog class=\"palette\"") && home.contains("data-look=\"accent\""));
+        assert!(
+            home.contains("/bots/misty/servers/10/welcome") && home.contains("Log out everywhere")
+        );
+        if let Some(dir) = &dir {
+            std::fs::write(format!("{dir}/home.html"), home).unwrap();
+        }
         for admin in [true, false] {
             let session = Session::for_tests(admin);
-            let extra = [(BACKUP, "")];
+            let extra = [(BACKUP, ""), (DANGER, "")];
             for (module, _) in crate::guilds::MODULES.iter().chain(&extra) {
                 let page = guild_config(&session, &bot, &context, &config, module, None, None)
                     .into_string();
@@ -3706,6 +4271,102 @@ mod render_tests {
                 {
                     std::fs::write(format!("{dir}/{module}.html"), page).unwrap();
                 }
+            }
+        }
+    }
+
+    /// The other pages render; with `PREVIEW_DIR` set, they are written there.
+    #[test]
+    fn other_pages_render() {
+        let bot = BotView {
+            def: dc_core::registry::BotDef {
+                slug: "misty".into(),
+                name: "Mistly Bot".into(),
+                description: Some("Moderation, tickets and live server stats for Mistly.".into()),
+                container: "bot-misty".into(),
+                owners: vec![],
+                packs: vec![],
+                dir: std::env::temp_dir(),
+            },
+            identity: None,
+            status: Status::Running {
+                since: Some("2026-12-20T10:00:00Z".into()),
+                health: None,
+            },
+            usage: None,
+            limits: Default::default(),
+            limit_report: Default::default(),
+        };
+        let session = Session::for_tests(true);
+        let settings = BotSettings::default();
+        let guild = |id: &str, name: &str, members| Guild {
+            id: id.into(),
+            name: name.into(),
+            icon: None,
+            approximate_member_count: Some(members),
+        };
+        let line = |time: &str, text: &str| LogLine {
+            time: Some(time.into()),
+            text: text.into(),
+        };
+        let pages = [
+            ("login", login(None, None)),
+            (
+                "error",
+                error_page(404, "Page not found", "This page does not exist.", false),
+            ),
+            ("offline", offline()),
+            ("notes", patch_notes()),
+            ("empty", dashboard(&session, &[], &[], None)),
+            (
+                "servers",
+                bot_servers(
+                    &session,
+                    &bot,
+                    Ok(vec![
+                        guild("10", "Mistly", 120),
+                        guild("11", "Mistly Staff", 12),
+                    ]),
+                    None,
+                ),
+            ),
+            (
+                "logs",
+                bot_logs(
+                    &session,
+                    &bot,
+                    Ok(vec![
+                        line("2026-12-27 10:00:01", "connected to the gateway"),
+                        line("2026-12-27 10:00:02", "ready: 2 servers"),
+                    ]),
+                    &[],
+                ),
+            ),
+            (
+                "settings",
+                bot_settings(&session, &bot, &settings, None, None, None),
+            ),
+            (
+                "commands",
+                bot_commands(
+                    &session,
+                    &bot,
+                    &dc_core::commands::listing(&[]),
+                    &settings,
+                    None,
+                ),
+            ),
+            (
+                "verify",
+                verification(None, "Mistly Bot", "/activity/misty/"),
+            ),
+        ];
+        let dir = std::env::var("PREVIEW_DIR").ok();
+        for (name, page) in pages {
+            let page = page.into_string();
+            assert!(page.starts_with("<!DOCTYPE html>"), "{name}");
+            if let Some(dir) = &dir {
+                std::fs::write(format!("{dir}/{name}.html"), page).unwrap();
             }
         }
     }

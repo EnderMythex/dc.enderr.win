@@ -506,7 +506,9 @@ fn parse_logs(raw: &str) -> Vec<LogLine> {
             match line.split_once(' ') {
                 Some((ts, text)) if ts.len() >= 20 && ts.as_bytes().get(10) == Some(&b'T') => {
                     LogLine {
-                        time: Some(ts[..19].replace('T', " ")),
+                        // `get`: a line without Docker's timestamp could
+                        // have a multi-byte character there.
+                        time: ts.get(..19).map(|ts| ts.replace('T', " ")),
                         text: text.to_owned(),
                     }
                 }

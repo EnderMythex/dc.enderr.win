@@ -211,10 +211,14 @@
     const before = mainTop();
     const scroll = window.scrollY;
     const apply = () => {
+      // The sidebar keeps its scroll: the section just clicked stays put.
+      const sideScroll = document.querySelector('.side .side-nav')?.scrollTop ?? 0;
       teardownPage();
       document.title = doc.title;
       document.body.className = doc.body.className;
       document.body.replaceChildren(...doc.body.childNodes);
+      const side = document.querySelector('.side .side-nav');
+      if (side) side.scrollTop = sideScroll;
       setupPage();
       if (mode === 'save') {
         // The content stays put even if a notice appeared above it.
@@ -290,8 +294,9 @@
 
   /** Keyboard focus on the menu entry of the new page. */
   const focusLink = (url) => {
+    // The visible one: small screens fold the sections into a menu.
     const link = [...document.querySelectorAll('.tabs a, .side-nav a')]
-      .find((a) => a.href === url.href);
+      .find((a) => a.href === url.href && a.offsetParent !== null);
     link?.focus({ preventScroll: true });
   };
 
@@ -363,6 +368,207 @@
     try {
       localStorage.setItem('theme', next);
     } catch {}
+    look.sync();
+  });
+
+  // ------------------------------------------------------------ appearance
+
+  // Choices of the Appearance panel, kept in this browser. theme.js applies
+  // them before the page is drawn; here they change live.
+  const LOOK_DEFAULTS = {
+    accent: 'blurple', density: 'comfortable', radius: 'round', size: 'normal',
+    glow: 'on', lines: 'off', motion: 'on', contrast: 'normal', preview: 'side',
+  };
+  const look = {
+    read: () => window.dcLook?.read() ?? { theme: null, look: {} },
+    save: (key, value) => {
+      try {
+        if (key === 'theme') {
+          if (value === 'system') localStorage.removeItem('theme');
+          else localStorage.setItem('theme', value);
+        } else {
+          const current = look.read().look;
+          if (value === LOOK_DEFAULTS[key]) delete current[key];
+          else current[key] = value;
+          localStorage.setItem('look', JSON.stringify(current));
+        }
+      } catch {}
+      window.dcLook?.apply();
+      look.sync();
+    },
+    reset: () => {
+      try {
+        localStorage.removeItem('look');
+        localStorage.removeItem('theme');
+      } catch {}
+      window.dcLook?.apply();
+      look.sync();
+    },
+    /** Marks the current choices in the panel. */
+    sync: () => {
+      const { theme, look: current } = look.read();
+      const values = { ...LOOK_DEFAULTS, ...current, theme: theme === 'light' || theme === 'dark' ? theme : 'system' };
+      document.querySelectorAll('[data-look]').forEach((group) => {
+        const value = String(values[group.dataset.look] ?? '');
+        group.querySelectorAll('button[data-value]').forEach((button) => {
+          button.setAttribute('aria-pressed', String(button.dataset.value === value));
+        });
+        const custom = group.querySelector('[data-look-custom]');
+        if (custom) {
+          const isCustom = /^#[0-9a-f]{6}$/i.test(value);
+          custom.closest('.custom-color')?.classList.toggle('is-on', isCustom);
+          if (isCustom) custom.value = value;
+          const hex = group.querySelector('[data-look-hex]');
+          if (hex) hex.textContent = custom.value;
+        }
+      });
+    },
+  };
+  matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
+    const { theme } = look.read();
+    if (theme !== 'light' && theme !== 'dark') window.dcLook?.apply();
+  });
+
+  /**
+   * A click on the dimmed backdrop of the search or the Appearance panel
+   * closes it; pressed and released there, so selecting text never does.
+   */
+  let pressed = null;
+  document.addEventListener('pointerdown', (event) => { pressed = event.target; });
+  const outside = (dialog, event) => {
+    if (pressed !== dialog || !dialog.matches('dialog.palette, dialog.sheet')) return false;
+    const box = dialog.getBoundingClientRect();
+    return event.clientX < box.left || event.clientX > box.right
+      || event.clientY < box.top || event.clientY > box.bottom;
+  };
+
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    // Menus (<details>) close when clicking elsewhere.
+    document.querySelectorAll('details.menu[open]').forEach((menu) => {
+      if (!menu.contains(target)) menu.removeAttribute('open');
+    });
+    if (target.closest('[data-appearance-open]')) {
+      const sheet = document.querySelector('dialog.appearance');
+      if (!sheet) return;
+      target.closest('details')?.removeAttribute('open');
+      look.sync();
+      sheet.showModal();
+      return;
+    }
+    const choice = target.closest('[data-look] button[data-value]');
+    if (choice) return look.save(choice.closest('[data-look]').dataset.look, choice.dataset.value);
+    if (target.closest('[data-look-reset]')) return look.reset();
+    if (target.closest('[data-close]')) return target.closest('dialog')?.close();
+    if (target instanceof HTMLDialogElement && target.open && event.clientX + event.clientY > 0 && outside(target, event)) {
+      target.close();
+    }
+  });
+  document.addEventListener('input', (event) => {
+    const custom = event.target.closest?.('[data-look-custom]');
+    if (custom && /^#[0-9a-f]{6}$/i.test(custom.value)) look.save('accent', custom.value.toLowerCase());
+  });
+
+  // ------------------------------------------------------------ search (Ctrl K)
+
+  // Every section and part of the server, found by typing a few letters.
+  const fold = (text) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const palette = {
+    dialog: () => document.querySelector('dialog.palette'),
+    items: (dialog) => [...dialog.querySelectorAll('.palette-item')],
+    shown: (dialog) => palette.items(dialog).filter((item) => !item.hidden),
+    select: (dialog, item, scroll = true) => {
+      palette.items(dialog).forEach((other) => {
+        other.classList.toggle('is-selected', other === item);
+        other.setAttribute('aria-selected', String(other === item));
+      });
+      if (scroll) item?.scrollIntoView({ block: 'nearest' });
+    },
+    filter: (dialog, query) => {
+      const words = fold(query).split(/\s+/).filter(Boolean);
+      palette.items(dialog).forEach((item) => {
+        item.dataset.search ??= fold(`${item.textContent} ${item.dataset.keywords || ''}`);
+        item.hidden = !words.every((word) => item.dataset.search.includes(word));
+      });
+      // A group title shows only with an entry under it.
+      dialog.querySelectorAll('.palette-group').forEach((title) => {
+        let next = title.nextElementSibling;
+        let any = false;
+        while (next && !next.classList.contains('palette-group')) {
+          any ||= !next.hidden;
+          next = next.nextElementSibling;
+        }
+        title.hidden = !any;
+      });
+      const shown = palette.shown(dialog);
+      dialog.querySelector('.palette-empty').hidden = shown.length > 0;
+      // The best match is picked: words in the title count more than in
+      // the description or the keywords; the first one wins a tie.
+      const score = (item) => {
+        const title = fold(item.querySelector('strong')?.textContent ?? '');
+        return words.reduce((sum, word) => sum + (title.startsWith(word) ? 4 : title.includes(word) ? 3 : 1), 0);
+      };
+      const best = shown.reduce((top, item) => (score(item) > score(top) ? item : top), shown[0]);
+      palette.select(dialog, best);
+    },
+    open: () => {
+      const dialog = palette.dialog();
+      if (!dialog || dialog.open) return;
+      document.querySelectorAll('details.menu[open]').forEach((menu) => menu.removeAttribute('open'));
+      const input = dialog.querySelector('[data-palette-input]');
+      input.value = '';
+      palette.filter(dialog, '');
+      dialog.showModal();
+      input.focus();
+    },
+  };
+
+  document.addEventListener('keydown', (event) => {
+    const typing = event.target.closest?.('input, textarea, select, [contenteditable="true"]');
+    if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey) && palette.dialog()) {
+      event.preventDefault();
+      palette.open();
+      return;
+    }
+    if (event.key === '/' && !typing && !event.metaKey && !event.ctrlKey && palette.dialog()) {
+      event.preventDefault();
+      palette.open();
+      return;
+    }
+    if (event.key === 'Escape') {
+      document.querySelectorAll('details.menu[open]').forEach((menu) => menu.removeAttribute('open'));
+    }
+    const dialog = event.target.closest?.('dialog.palette');
+    if (!dialog) return;
+    // Escape closes at once (a search field would only clear its text).
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dialog.close();
+      return;
+    }
+    const shown = palette.shown(dialog);
+    const current = shown.findIndex((item) => item.classList.contains('is-selected'));
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && shown.length) {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      palette.select(dialog, shown[(current + step + shown.length) % shown.length]);
+    } else if (event.key === 'Enter' && shown[current]) {
+      event.preventDefault();
+      shown[current].click();
+    }
+  });
+  document.addEventListener('input', (event) => {
+    const input = event.target.closest?.('[data-palette-input]');
+    if (input) palette.filter(input.closest('dialog'), input.value);
+  });
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('[data-palette-open]')) return palette.open();
+    const item = event.target.closest('.palette-item');
+    if (item) setTimeout(() => item.closest('dialog')?.close());
+  });
+  document.addEventListener('pointermove', (event) => {
+    const item = event.target.closest?.('.palette-item');
+    if (item && !item.classList.contains('is-selected')) palette.select(item.closest('dialog'), item, false);
   });
 
   window.addEventListener('beforeunload', (event) => {
@@ -382,8 +588,23 @@
   });
 
   const setupPage = () => {
+    // The current section is visible in the sidebar (a long list scrolls).
+    const side = document.querySelector('.side .side-nav');
+    const current = side?.querySelector('.side-link.active');
+    if (side && current) {
+      const box = side.getBoundingClientRect();
+      const link = current.getBoundingClientRect();
+      if (link.top < box.top) side.scrollTop -= box.top - link.top + 8;
+      else if (link.bottom > box.bottom - 32) side.scrollTop += link.bottom - box.bottom + 48;
+    }
+
+    // Shortcut labels: ⌘ K on a Mac.
+    if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
+      document.querySelectorAll('[data-shortcut]').forEach((key) => { key.textContent = '⌘ K'; });
+    }
+
     // Side color of the Discord previews (set from data-accent: no inline style).
-    document.querySelectorAll('[data-accent]').forEach((box) => {
+    document.querySelectorAll('body [data-accent]').forEach((box) => {
       if (/^#[0-9a-f]{6}$/.test(box.dataset.accent)) box.style.borderLeftColor = box.dataset.accent;
     });
 
@@ -422,7 +643,11 @@
         const target = parts.find((part) => part.dataset.part === id) ?? parts[0];
         parts.forEach((part) => { part.hidden = part !== target; });
         links.forEach((link) => link.classList.toggle('active', link.dataset.partLink === target.dataset.part));
-        if (scroll) target.closest('form')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        // Back to the start of the part if it is above the screen (the
+        // tabs stick under the top bar).
+        const form = target.closest('form');
+        const top = form ? form.getBoundingClientRect().top : 0;
+        if (scroll && top < 90) window.scrollTo({ top: window.scrollY + top - 130, behavior: 'smooth' });
       };
       links.forEach((link) => link.addEventListener('click', (event) => {
         event.preventDefault();

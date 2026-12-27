@@ -72,6 +72,8 @@ fn module_label(module: &str) -> &str {
 pub const DANGER: &str = "danger";
 /// Extra page: export and import of the settings as a file.
 pub const BACKUP: &str = "backup";
+/// The overview of a server (its address without a section).
+pub const HOME: &str = "";
 
 /// Sections whose output can be sent to Discord as a test.
 const TESTABLE: &[&str] = &[
@@ -123,14 +125,20 @@ async fn page_data(
     Ok((bot, context, config))
 }
 
+/// The overview of a server.
 pub async fn home(
-    state: State<AppState>,
+    State(state): State<AppState>,
     session: Session,
     Path((slug, guild_id)): Path<(String, String)>,
-    flash: Query<Flash>,
+    Query(flash): Query<Flash>,
 ) -> Page {
-    let first = MODULES[0].0.to_owned();
-    module(state, session, Path((slug, guild_id, first)), flash).await
+    // Any known section checks the access; the overview shows them all.
+    let (bot, context, config) =
+        page_data(&state, &session, &slug, &guild_id, MODULES[0].0).await?;
+    let answer = state.notices.take(session.key());
+    let (flash, error) = notice(answer.as_ref(), &flash);
+    let page = views::guild_home(&session, &bot, &context, &config, flash, error);
+    Ok(page.into_response())
 }
 
 pub async fn module(
@@ -140,15 +148,23 @@ pub async fn module(
     Query(flash): Query<Flash>,
 ) -> Page {
     let (bot, context, config) = page_data(&state, &session, &slug, &guild_id, &module).await?;
-    // The answer of the bot to a test or a reset, shown once.
     let answer = state.notices.take(session.key());
-    let (flash, error) = match &answer {
+    let (flash, error) = notice(answer.as_ref(), &flash);
+    let page = views::guild_config(&session, &bot, &context, &config, &module, flash, error);
+    Ok(page.into_response())
+}
+
+/// The answer of the bot to a test or a reset, shown once, else the
+/// notice named in the address: `(success, error)`.
+fn notice<'a>(
+    answer: Option<&'a dc_core::requests::Answer>,
+    flash: &'a Flash,
+) -> (Option<&'a str>, Option<&'a str>) {
+    match answer {
         Some(answer) if answer.ok => (Some(answer.message.as_str()), None),
         Some(answer) => (None, Some(answer.message.as_str())),
         None => (flash.text(), None),
-    };
-    let page = views::guild_config(&session, &bot, &context, &config, &module, flash, error);
-    Ok(page.into_response())
+    }
 }
 
 /// One form type for every section: each section reads the fields it uses.
