@@ -12,6 +12,8 @@
     glow: /^(on|off)$/,
     lines: /^(on|off)$/,
     motion: /^(on|off)$/,
+    contrast: /^(normal|high)$/,
+    preview: /^(side|below)$/,
   };
 
   /** Dark or light text on a color, from its brightness. */

@@ -11,6 +11,21 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-28-redesign",
+        date: "2026-12-28",
+        title: "A new panel: simpler, clearer, yours",
+        items: &[
+            "New design: calmer colors, more room, and the live preview of a section stays beside its settings on wide screens.",
+            "Each server opens on an Overview: how many features are on, the next steps worth doing (staff, verification, anti-scam, logs…) and every section with its state.",
+            "Search everything with Ctrl K (⌘ K on a Mac) or /: sections, their parts and the bot pages, even with a typo in the accents.",
+            "Appearance (palette button at the top): light or dark theme, 10 accent colors or your own, density, corners, text size, contrast, preview position, background glow, the old blueprint lines and animations. Saved in your browser.",
+            "Every section starts with its icon, a one-line summary and whether it is on; long sections have tabs for their parts.",
+            "Account menu: Appearance, theme, patch notes, Log out and a new Log out everywhere, which ends your sessions on every device.",
+            "Fixed: big empty gaps between the fields of a form, the side menu jumping back to the top after a click, Escape only clearing the search.",
+            "Security: the captcha has a budget per member (no more endless retries), a link filter bypass with special capital letters is closed, and the bot's caches stay bounded.",
+        ],
+    },
+    Entry {
         id: "2026-12-27-style-banners",
         date: "2026-12-27",
         title: "Message style and banners drawn by the bot",

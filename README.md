@@ -46,8 +46,17 @@ with their Discord account — and the bot itself. 100 % Rust monorepo.
   "Admin" / "Modo") given to members on arrival, as verified role, level
   reward or role-panel button; or a member role (the arrival or verified
   role, a name like "Membre") chosen as admin, ticket staff or link-exempt role.
+- Each server opens on an **Overview**: features turned on, suggested next
+  steps and every section with its state. **Search** (Ctrl K or `/`) finds
+  any section, part or bot page.
+- **Appearance** (top bar or account menu): theme, accent color (10 presets
+  or any color), density, corners, size, contrast, preview position,
+  background glow, blueprint lines and animations, kept in the browser
+  (`localStorage`) and applied by `theme.js` before the page is drawn.
+- **Log out everywhere** (account menu) deletes every session of the account.
 - Each server section shows a **preview** of what the bot posts (with the real
-  images) and a **test button** that makes the running bot send it. The
+  images, beside the form on wide screens) and a **test button** that makes
+  the running bot send it. The
   **Danger zone** resets a server to its defaults (optionally erasing its XP)
   or removes the bot from the server.
 - **Backup** exports a server's settings as a JSON file and imports one back

@@ -520,6 +520,14 @@ fn appearance_sheet() -> Markup {
                         (choice("size", &[("small", "Small"), ("normal", "Normal"), ("large", "Large")]))
                     }
                     section.look-group {
+                        h3 { "Contrast" span { "Stronger lines and secondary text" } }
+                        (choice("contrast", &[("normal", "Normal"), ("high", "High")]))
+                    }
+                    section.look-group {
+                        h3 { "Live preview" span { "On wide screens" } }
+                        (choice("preview", &[("side", "Beside the form"), ("below", "Below the form")]))
+                    }
+                    section.look-group {
                         h3 { "Background glow" }
                         (choice("glow", &[("on", "On"), ("off", "Off")]))
                     }
@@ -668,6 +676,7 @@ pub fn dashboard(
     let head = html! {
         p.eyebrow { "Dashboard" }
         h1 { "Your bots" }
+        p.muted { "Welcome back, " (session.user.display_name()) ". Pick a bot to manage it." }
         div.dash-stats {
             div.dash-stat { span.dash-stat-value { (bots.len()) } span.dash-stat-label { @if bots.len() == 1 { "Bot" } @else { "Bots" } } }
             div.dash-stat.ok { span.dash-stat-value { (online) } span.dash-stat-label { "Online" } }

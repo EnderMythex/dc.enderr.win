@@ -211,10 +211,14 @@
     const before = mainTop();
     const scroll = window.scrollY;
     const apply = () => {
+      // The sidebar keeps its scroll: the section just clicked stays put.
+      const sideScroll = document.querySelector('.side .side-nav')?.scrollTop ?? 0;
       teardownPage();
       document.title = doc.title;
       document.body.className = doc.body.className;
       document.body.replaceChildren(...doc.body.childNodes);
+      const side = document.querySelector('.side .side-nav');
+      if (side) side.scrollTop = sideScroll;
       setupPage();
       if (mode === 'save') {
         // The content stays put even if a notice appeared above it.
@@ -373,7 +377,7 @@
   // them before the page is drawn; here they change live.
   const LOOK_DEFAULTS = {
     accent: 'blurple', density: 'comfortable', radius: 'round', size: 'normal',
-    glow: 'on', lines: 'off', motion: 'on',
+    glow: 'on', lines: 'off', motion: 'on', contrast: 'normal', preview: 'side',
   };
   const look = {
     read: () => window.dcLook?.read() ?? { theme: null, look: {} },
@@ -425,8 +429,14 @@
     if (theme !== 'light' && theme !== 'dark') window.dcLook?.apply();
   });
 
-  /** A click on the dimmed backdrop of a dialog closes it. */
+  /**
+   * A click on the dimmed backdrop of the search or the Appearance panel
+   * closes it; pressed and released there, so selecting text never does.
+   */
+  let pressed = null;
+  document.addEventListener('pointerdown', (event) => { pressed = event.target; });
   const outside = (dialog, event) => {
+    if (pressed !== dialog || !dialog.matches('dialog.palette, dialog.sheet')) return false;
     const box = dialog.getBoundingClientRect();
     return event.clientX < box.left || event.clientX > box.right
       || event.clientY < box.top || event.clientY > box.bottom;
@@ -578,6 +588,16 @@
   });
 
   const setupPage = () => {
+    // The current section is visible in the sidebar (a long list scrolls).
+    const side = document.querySelector('.side .side-nav');
+    const current = side?.querySelector('.side-link.active');
+    if (side && current) {
+      const box = side.getBoundingClientRect();
+      const link = current.getBoundingClientRect();
+      if (link.top < box.top) side.scrollTop -= box.top - link.top + 8;
+      else if (link.bottom > box.bottom - 32) side.scrollTop += link.bottom - box.bottom + 48;
+    }
+
     // Shortcut labels: ⌘ K on a Mac.
     if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
       document.querySelectorAll('[data-shortcut]').forEach((key) => { key.textContent = '⌘ K'; });
