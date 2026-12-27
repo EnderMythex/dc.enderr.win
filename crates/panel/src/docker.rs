@@ -576,7 +576,7 @@ fn cpu_percent(stats: &ContainerStatsResponse) -> Option<f64> {
         - before.cpu_usage.as_ref()?.total_usage? as f64;
     let system = now.system_cpu_usage? as f64 - before.system_cpu_usage? as f64;
     let cores = f64::from(now.online_cpus.unwrap_or(1).max(1));
-    (system > 0.0 && used >= 0.0).then(|| used / system * cores * 100.0)
+    (system > 0.0 && used >= 0.0).then_some(used / system * cores * 100.0)
 }
 
 /// Memory in use (without the file cache, as `docker stats` shows it) and
