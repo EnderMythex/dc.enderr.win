@@ -1561,6 +1561,7 @@ fn look_fields(look: &dc_core::guild::Look, banner: bool) -> Markup {
             }
             input.color-input type="color" name="color" value=(color) aria-label="Side color";
         }
+        (switch("hide_bar", "Hide the colored bar", "No colored bar on the side of the card: a plain look (the side color is then not shown).", look.hide_bar))
         @if banner {
             (switch("banner", "Show a banner", "The title drawn on the bot's card background (Settings → Card background), with a small label above and a subtitle, like the Misty bot.", look.banner))
             div.field-row {
@@ -1624,6 +1625,20 @@ fn guild_fields(
         .collect();
 
     match module {
+        "style" => {
+            let style = &config.style;
+            let look = dc_core::guild::Look {
+                color: style.color.clone(),
+                hide_bar: style.hide_bar,
+                ..Default::default()
+            };
+            html! {
+                h2 { "Message style" }
+                p.muted { "The look of every message of the bot on this server: answers to commands, notices, welcome and log messages, panels." }
+                (look_fields(&look, false))
+                p.hint { "The color applies to the cards without a color of their own (answers, information, panels without a custom color). Green, orange and red keep meaning success, warning and error. Panels with their own look keep it. With the bar hidden, no color shows at all." }
+            }
+        }
         "admins" => {
             let admins = &config.admins;
             html! {
@@ -1784,12 +1799,13 @@ fn guild_fields(
                 }))
                 (part("look", html! {
                     (look_fields(&tickets.look, true))
-                    (field("panel_image", "Panel picture", "Optional https:// link to a picture (PNG, JPG, GIF), shown in its own block above the panel. Tip: post the picture in a Discord channel of yours and copy its link, or use your website.", html! {
+                    (field("panel_image", "Extra picture above the panel", "Optional https:// picture (PNG, JPG, GIF) in its own block above the panel. Not needed with the banner above, which the bot draws itself.", html! {
                         input #panel_image type="url" name="panel_image" value=(tickets.panel_image) maxlength="300" placeholder="https://example.com/support-banner.png";
                     }))
                     h2.section-title { "Inside a ticket" }
                     (switch("priority", "Let members pick a priority", "A menu in the ticket: Low 🟢, Normal 🟡, High 🟠 or Urgent 🔴. The member and the staff can change it; the ticket's color follows it, and Urgent pings the staff roles.", tickets.priority))
-                    (field("image_url", "Ticket picture", "Optional https:// link to a picture shown at the top of each new ticket.", html! {
+                    (switch("intro_banner", "Banner in tickets", "A banner drawn by the bot at the top of each ticket, like the welcome cards: the ticket number, its topic and its priority, on the bot's card background (Settings → Card background), in the ticket's color.", tickets.intro_banner))
+                    (field("image_url", "Or a picture link", "Optional https:// picture shown at the top of each ticket when the banner is off.", html! {
                         input #image_url type="url" name="image_url" value=(tickets.image) maxlength="300" placeholder="https://example.com/ticket.png";
                     }))
                     (textarea("greeting", "Greeting", "First words of a new ticket. {user} mentions the member. Empty: a short default sentence (in French for French topics).", &tickets.greeting, 3, 1800))
@@ -2149,7 +2165,7 @@ fn guild_fields(
                     input #title type="text" name="title" value=(resources.title) maxlength="80" required;
                 }))
                 (textarea("text", "Text under the title", "", &resources.text, 3, 1800))
-                (field("image_url", "Picture", "Optional https:// link to a banner shown at the top.", html! {
+                (field("image_url", "Picture link", "Optional https:// picture at the top. Or turn on the banner below: the bot draws the title on its card background, like the other panels.", html! {
                     input #image_url type="url" name="image_url" value=(resources.image) maxlength="300" placeholder="https://example.com/banner.png";
                 }))
                 (row_editor(
@@ -2175,7 +2191,7 @@ fn guild_fields(
                 (field("footer", "Footer", "Small text at the bottom, e.g. Need a hand? Open a ticket.", html! {
                     input #footer type="text" name="footer" value=(resources.footer) maxlength="300";
                 }))
-                (look_fields(&resources.look, false))
+                (look_fields(&resources.look, true))
             }
         }
         "forum" => {
@@ -2297,6 +2313,17 @@ fn discord_message(bot: &BotView, blocks: Markup) -> Markup {
 
 /// Same, with the side color of the card.
 fn discord_message_colored(bot: &BotView, blocks: Markup, accent: Option<u32>) -> Markup {
+    // The server's message style: its color on neutral cards, or no bar.
+    let (style_color, hide_bar) = PREVIEW_STYLE.with(|style| {
+        let style = style.borrow();
+        (style.color(), style.hide_bar)
+    });
+    let neutral = |c: u32| [0xEDEDED, 0x7AA2FF, 0x4A4A4A].contains(&c);
+    let accent = match (accent, style_color) {
+        (Some(c), Some(color)) if neutral(c) => Some(color),
+        (None, Some(color)) => Some(color),
+        (accent, _) => accent,
+    };
     let name = match &bot.identity {
         Some(user) => user.username.as_str(),
         None => bot.def.name.as_str(),
@@ -2307,7 +2334,7 @@ fn discord_message_colored(bot: &BotView, blocks: Markup, accent: Option<u32>) -
             div.dmsg-body {
                 div.dmsg-head { strong { (name) } span.dtag { "APP" } }
                 // Applied by app.js: the CSP allows no inline style.
-                div.dbox data-accent=[accent.map(|c| format!("#{c:06x}"))] { (blocks) }
+                div.dbox.nobar[hide_bar] data-accent=[accent.filter(|_| !hide_bar).map(|c| format!("#{c:06x}"))] { (blocks) }
             }
         }
     }
@@ -2338,6 +2365,8 @@ fn look_heading(look: &dc_core::guild::Look, title: &str, base: &str, module: &s
 }
 
 thread_local! {
+    /// The server's message style, for the previews being drawn.
+    static PREVIEW_STYLE: std::cell::RefCell<dc_core::guild::MessageStyle> = std::cell::RefCell::default();
     /// Side color of the preview being drawn (set by `guild_preview`).
     static PREVIEW_ACCENT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
@@ -2352,6 +2381,7 @@ fn guild_preview(
     module: &str,
     base: &str,
 ) -> Markup {
+    PREVIEW_STYLE.with(|style| *style.borrow_mut() = config.style.clone());
     let guild = &context.guild;
     let me = session.user.display_name();
     let image = |file: &str, alt: &str, width: u32, height: u32| {
@@ -2672,9 +2702,14 @@ fn guild_preview(
             let mut extra = html! {
                 p.hint { "When a member opens a ticket, its first message:" }
                 (discord_message_colored(bot, html! {
-                    @if !tickets.image.is_empty() { (picture(&tickets.image)) }
-                    p.dsmall { "TICKET #0001" }
-                    p.dtitle { (topic) }
+                    @if tickets.intro_banner {
+                        img.dimg src={ (base) "/preview/ticket-intro.png?v=" (dc_core::crypto::sha256_hex(&format!("{}{}{:?}", tickets.priority, topic, tickets.look))[..8]) }
+                            alt="Ticket banner" width="1000" height="250" loading="lazy";
+                    } @else {
+                        @if !tickets.image.is_empty() { (picture(&tickets.image)) }
+                        p.dsmall { "TICKET #0001" }
+                        p.dtitle { (topic) }
+                    }
                     p.dtext { (greeting.replace("{user}", &format!("@{me}"))) }
                     div.dsep {}
                     p.dtext { strong { "⏳ Waiting for a staff member" } }
@@ -2722,8 +2757,12 @@ fn guild_preview(
             let resources = &config.resources;
             PREVIEW_ACCENT.with(|a| a.set(Some(resources.look.color_or(0xEDEDED))));
             let blocks = html! {
-                @if !resources.image.is_empty() { (picture(&resources.image)) }
-                p.dtitle data-live="title" { (resources.title) }
+                @if resources.look.banner {
+                    (look_heading(&resources.look, &resources.title, base, "resources"))
+                } @else {
+                    @if !resources.image.is_empty() { (picture(&resources.image)) }
+                    p.dtitle data-live="title" { (resources.title) }
+                }
                 @if !resources.text.is_empty() { p.dtext data-live="text" { (resources.text) } }
                 @for (name, links) in resources.sections() {
                     div.dsep {}
@@ -2862,6 +2901,20 @@ fn guild_preview(
                 "Send a test",
                 "Sends a sample entry to the log channel.",
             )
+        }
+        "style" => {
+            let blocks = html! {
+                p.dtitle.small { "Settings saved" }
+                p.dtext { "An answer of the bot, with this style." }
+            };
+            let extra = html! {
+                p.hint { "Errors and warnings keep their color:" }
+                (discord_message_colored(bot, html! {
+                    p.dtitle.small { "Something went wrong" }
+                    p.dtext { "The bot is missing a permission." }
+                }, Some(0xFF5C5C)))
+            };
+            return preview_card(session, bot, blocks, extra, base, module, "", "");
         }
         _ => return html! {},
     };
@@ -3093,7 +3146,7 @@ fn section_on(config: &GuildConfig, id: &str) -> Option<bool> {
 
 /// Sections of the sidebar, by group.
 const NAV_GROUPS: &[(&str, &[&str])] = &[
-    ("Server", &["admins", "logs", BACKUP]),
+    ("Server", &["admins", "style", "logs", BACKUP]),
     (
         "Members",
         &["welcome", "rules", "verification", "roles", "levels"],
@@ -3112,6 +3165,9 @@ const NAV_GROUPS: &[(&str, &[&str])] = &[
 fn section_icon(id: &str) -> &'static str {
     match id {
         "admins" => r#"<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/>"#,
+        "style" => {
+            r#"<path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A4.6 4.6 0 0 0 21 9.8C21 6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7" r="1"/>"#
+        }
         "logs" => r#"<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>"#,
         "welcome" => {
             r#"<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7M19 8v6M16 11h6"/>"#
@@ -3552,6 +3608,8 @@ mod render_tests {
         }];
         config.welcome.thread = true;
         config.tickets.panel_image = "https://mistly.cc/support.png".into();
+        config.style.color = "#a970ff".into();
+        config.style.hide_bar = true;
         config.tickets.image = "https://mistly.cc/ticket.png".into();
         let link = |section: &str, label: &str, description: &str, button: &str| {
             dc_core::guild::resource_link(section, label, description, button, "https://mistly.cc")

@@ -261,6 +261,7 @@ impl App {
                 }
             }
         };
+        self.api.set_style(guild_id, (&config.style).into());
         configs.insert(
             guild_id.to_owned(),
             CachedConfig {

@@ -60,6 +60,22 @@ struct PendingImage {
     fallback: Value,
 }
 
+/// The server's message style, ready to apply (see [`Msg::styled`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Style {
+    pub color: Option<u32>,
+    pub hide_bar: bool,
+}
+
+impl From<&dc_core::guild::MessageStyle> for Style {
+    fn from(style: &dc_core::guild::MessageStyle) -> Self {
+        Self {
+            color: style.color(),
+            hide_bar: style.hide_bar,
+        }
+    }
+}
+
 static BOT_NAME: OnceLock<String> = OnceLock::new();
 
 /// The bot's name, written on every banner.
@@ -220,6 +236,41 @@ impl Msg {
         self
     }
 
+    /// Removes the colored bar on the side of every card.
+    pub fn without_bar(mut self) -> Self {
+        for card in self.components.iter_mut().filter(|c| c["type"] == 17) {
+            if let Some(fields) = card.as_object_mut() {
+                fields.remove("accent_color");
+            }
+        }
+        if let Some(pending) = &mut self.pending
+            && let Some(fields) = pending.fallback.as_object_mut()
+        {
+            fields.remove("accent_color");
+        }
+        self
+    }
+
+    /// The server's message style: `color` for the cards with a neutral
+    /// color (white, blue, grey); green, orange, gold and red keep their
+    /// meaning. `hide_bar` removes the side bar of every card.
+    pub fn styled(mut self, style: &Style) -> Self {
+        if style.hide_bar {
+            return self.without_bar();
+        }
+        if let Some(color) = style.color {
+            for card in self.components.iter_mut().filter(|c| c["type"] == 17) {
+                let neutral = card["accent_color"]
+                    .as_u64()
+                    .is_some_and(|c| [WHITE, BLUE, GREY].contains(&(c as u32)));
+                if neutral {
+                    card["accent_color"] = json!(color);
+                }
+            }
+        }
+        self
+    }
+
     /// Sets the side color of the first card.
     pub fn recolor(mut self, color: u32) -> Self {
         if let Some(card) = self.components.iter_mut().find(|c| c["type"] == 17) {
@@ -301,6 +352,15 @@ impl Msg {
 /// the dashboard: its side color, and either a banner (title drawn on the
 /// bot's card background) or a text title.
 pub fn panel_card(look: &dc_core::guild::Look, title: &str, children: Vec<Value>) -> Msg {
+    let msg = panel_card_colored(look, title, children);
+    if look.hide_bar {
+        msg.without_bar()
+    } else {
+        msg
+    }
+}
+
+fn panel_card_colored(look: &dc_core::guild::Look, title: &str, children: Vec<Value>) -> Msg {
     let color = look.color_or(WHITE);
     let heading = text(format!("# {}", escape_title(title)));
     if !look.banner {
@@ -619,5 +679,34 @@ mod tests {
         assert_eq!(truncate("hello world", 6), "hello…");
         assert_eq!(escape("**@everyone**"), "\\*\\*\\@everyone\\*\\*");
         assert_eq!(number(1234567), "1,234,567");
+    }
+
+    #[test]
+    fn message_style() {
+        let style = Style {
+            color: Some(0x123456),
+            hide_bar: false,
+        };
+        let mut msg = Msg::card(WHITE, vec![text("a")]);
+        msg.components.push(container(RED, vec![text("b")]));
+        let msg = msg.styled(&style);
+        // Neutral cards take the color; red still means an error.
+        assert_eq!(msg.components[0]["accent_color"], 0x123456);
+        assert_eq!(msg.components[1]["accent_color"], RED);
+        let bare = msg.styled(&Style {
+            color: None,
+            hide_bar: true,
+        });
+        assert!(
+            bare.components
+                .iter()
+                .all(|c| c.get("accent_color").is_none())
+        );
+        let look = dc_core::guild::Look {
+            hide_bar: true,
+            ..Default::default()
+        };
+        let panel = panel_card(&look, "Title", vec![text("x")]);
+        assert!(panel.components[0].get("accent_color").is_none());
     }
 }

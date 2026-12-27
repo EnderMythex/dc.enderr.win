@@ -47,17 +47,29 @@ pub fn panel(config: &GuildConfig) -> Msg {
             &tickets.topics,
         )]));
     }
-    let mut msg = ui::panel_card(
-        &tickets.look,
-        &tickets.title,
-        vec![ui::text(tickets.text.clone())],
-    );
+    // With a banner, the banner (title drawn on the bot's card background)
+    // is a block of its own, the text the next one.
+    let mut msg = if tickets.look.banner {
+        let mut msg = ui::panel_card(&tickets.look, &tickets.title, Vec::new());
+        msg.components
+            .push(ui::container(color, vec![ui::text(tickets.text.clone())]));
+        msg
+    } else {
+        ui::panel_card(
+            &tickets.look,
+            &tickets.title,
+            vec![ui::text(tickets.text.clone())],
+        )
+    };
     msg.components.push(ui::container(color, blocks));
     if !tickets.panel_image.is_empty() {
         msg = msg.prepend(ui::container(
             color,
             vec![ui::gallery(&tickets.panel_image)],
         ));
+    }
+    if tickets.look.hide_bar {
+        msg = msg.without_bar();
     }
     msg
 }
@@ -84,7 +96,7 @@ pub fn intro(config: &GuildConfig, ticket: &Ticket) -> Msg {
         tickets.look.color_or(ui::WHITE)
     };
     let mut blocks = Vec::new();
-    if !tickets.image.is_empty() {
+    if !tickets.image.is_empty() && !tickets.intro_banner {
         blocks.push(ui::gallery(&tickets.image));
     }
     let title = if ticket.topic.is_empty() {
@@ -109,12 +121,14 @@ pub fn intro(config: &GuildConfig, ticket: &Ticket) -> Msg {
     } else {
         tickets.greeting.clone()
     };
-    blocks.push(ui::text(format!(
-        "-# {}{:04}\n## {title}\n{}",
-        lang.pick("TICKET N°", "TICKET #"),
-        ticket.number,
-        greeting.replace("{user}", &user)
-    )));
+    let number = format!("{}{:04}", lang.pick("TICKET N°", "TICKET #"), ticket.number);
+    let header = format!("-# {number}\n## {title}");
+    let greeting = greeting.replace("{user}", &user);
+    if tickets.intro_banner {
+        blocks.push(ui::text(greeting));
+    } else {
+        blocks.push(ui::text(format!("{header}\n{greeting}")));
+    }
     if !ticket.answers.is_empty() {
         blocks.push(ui::separator());
         blocks.push(ui::text(ui::truncate(&ticket.answers, 3000)));
@@ -161,7 +175,32 @@ pub fn intro(config: &GuildConfig, ticket: &Ticket) -> Msg {
     if tickets.priority {
         blocks.push(ui::row(vec![priority_select(lang, ticket.priority)]));
     }
-    Msg::card(color, blocks)
+    let msg = if tickets.intro_banner {
+        // Drawn by the bot, like the welcome cards and the panel banners.
+        let subtitle = if tickets.priority {
+            format!(
+                "{} {}",
+                lang.pick("Importance :", "Priority:"),
+                lang.pick(french, english)
+            )
+        } else {
+            String::new()
+        };
+        let title = if ticket.topic.is_empty() {
+            lang.pick("Nouveau ticket", "New ticket").to_owned()
+        } else {
+            ticket.topic.clone()
+        };
+        let svg = dc_core::cards::hero(&number, &title, &subtitle, color);
+        Msg::with_image(color, "ticket.png", svg, blocks, vec![ui::text(header)])
+    } else {
+        Msg::card(color, blocks)
+    };
+    if tickets.look.hide_bar {
+        msg.without_bar()
+    } else {
+        msg
+    }
 }
 
 /// The menu to change the priority of a ticket.
@@ -1013,5 +1052,49 @@ Je lance
         );
         let card = json!({ "content": "", "author": { "username": "bot" }, "attachments": [] });
         assert_eq!(transcript_line(&card), "");
+    }
+
+    #[test]
+    fn first_message() {
+        let mut config = GuildConfig::default();
+        let ticket = Ticket {
+            channel_id: "c".into(),
+            user_id: "1".into(),
+            number: 20,
+            topic: "Partnership".into(),
+            claimed_by: None,
+            opened_at: 0,
+            priority: 3,
+            answers: String::new(),
+            message_id: String::new(),
+        };
+        let msg = intro(&config, &ticket);
+        let card = &msg.components[0];
+        assert_eq!(card["accent_color"], TICKET_PRIORITIES[3].3);
+        let first = card["components"][0]["content"].as_str().unwrap();
+        assert!(
+            first.contains("TICKET #0020") && first.contains("Partnership"),
+            "{first}"
+        );
+        // Drawn banner: the number and topic are on the picture.
+        config.tickets.intro_banner = true;
+        let msg = intro(&config, &ticket);
+        let card = &msg.components[0];
+        assert_eq!(card["components"][0]["type"], 12);
+        assert!(
+            !card["components"][1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("TICKET")
+        );
+        config.tickets.look.hide_bar = true;
+        let msg = intro(&config, &ticket);
+        assert!(msg.components[0].get("accent_color").is_none());
+        // The panel, in separate blocks.
+        config.tickets.look.hide_bar = false;
+        config.tickets.look.banner = true;
+        let panel = panel(&config);
+        assert_eq!(panel.components.len(), 3);
+        assert_eq!(panel.components[0]["components"][0]["type"], 12);
     }
 }

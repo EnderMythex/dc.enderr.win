@@ -926,3 +926,4 @@ html.loading { cursor: progress; }
 .dline { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; }
 .dsep { width: 100%; border-top: 1px solid var(--border-strong); }
 .dbtn.danger { background: #da373c; color: #fff; }
+.dbox.nobar, .dbox.nobar .dbox { border-left: 1px solid var(--border-strong) !important; }

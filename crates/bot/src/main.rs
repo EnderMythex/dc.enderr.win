@@ -227,6 +227,11 @@ fn channel_info(channel: &Value) -> ChannelInfo {
 /// order; anything that talks to Discord runs in its own task.
 async fn dispatch(app: &Arc<App>, kind: &str, d: Value) {
     let guild_id = str_of(&d, "guild_id").to_owned();
+    // Messages sent to a channel follow its server's style.
+    app.api.note_channel(str_of(&d, "channel_id"), &guild_id);
+    if matches!(kind, "CHANNEL_CREATE" | "THREAD_CREATE") {
+        app.api.note_channel(str_of(&d, "id"), &guild_id);
+    }
     match kind {
         "READY" => {
             let first = app
@@ -274,6 +279,11 @@ async fn dispatch(app: &Arc<App>, kind: &str, d: Value) {
                     .map(|channel| (str_of(channel, "id").to_owned(), channel_info(channel)))
                     .collect(),
             };
+            for channel in collect("channels").iter().chain(collect("threads").iter()) {
+                app.api.note_channel(str_of(channel, "id"), &id);
+            }
+            // Loads the configuration, and with it the message style.
+            let _ = app.config(&id);
             app.guilds.lock().unwrap().insert(id.clone(), info);
             let app = app.clone();
             tokio::spawn(async move { panels::sync(&app, &id).await });

@@ -64,6 +64,15 @@ pub type ApiResult<T = Value> = Result<T, ApiError>;
 pub struct Api {
     http: reqwest::Client,
     auth: String,
+    /// Which server each channel belongs to, and each server's message
+    /// style: messages sent to a channel follow its server's style.
+    routes: std::sync::Arc<std::sync::Mutex<Routes>>,
+}
+
+#[derive(Default)]
+struct Routes {
+    channels: std::collections::HashMap<String, String>,
+    styles: std::collections::HashMap<String, crate::ui::Style>,
 }
 
 impl Api {
@@ -79,7 +88,48 @@ impl Api {
         Ok(Self {
             http,
             auth: format!("Bot {token}"),
+            routes: Default::default(),
         })
+    }
+
+    /// Remembers that `channel` is on server `guild`.
+    pub fn note_channel(&self, channel: &str, guild: &str) {
+        if channel.is_empty() || guild.is_empty() {
+            return;
+        }
+        let mut routes = self.routes.lock().unwrap();
+        if routes.channels.get(channel).map(String::as_str) != Some(guild) {
+            routes.channels.insert(channel.to_owned(), guild.to_owned());
+        }
+    }
+
+    /// The message style of a server (from its configuration).
+    pub fn set_style(&self, guild: &str, style: crate::ui::Style) {
+        self.routes
+            .lock()
+            .unwrap()
+            .styles
+            .insert(guild.to_owned(), style);
+    }
+
+    pub fn style_of_guild(&self, guild: &str) -> crate::ui::Style {
+        self.routes
+            .lock()
+            .unwrap()
+            .styles
+            .get(guild)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn style_of_channel(&self, channel: &str) -> crate::ui::Style {
+        let routes = self.routes.lock().unwrap();
+        routes
+            .channels
+            .get(channel)
+            .and_then(|guild| routes.styles.get(guild))
+            .copied()
+            .unwrap_or_default()
     }
 
     /// The bot token (it also signs the verification links).
@@ -174,14 +224,22 @@ impl Api {
     // ------------------------------------------------------------ messages
 
     pub async fn send_message(&self, channel: &str, msg: &Msg) -> ApiResult {
-        let msg = msg.clone().finish().await;
+        let msg = msg
+            .clone()
+            .finish()
+            .await
+            .styled(&self.style_of_channel(channel));
         let path = format!("/channels/{channel}/messages");
         self.send(Method::POST, &path, Some(&msg.payload()), None, &msg.files)
             .await
     }
 
     pub async fn edit_message(&self, channel: &str, message: &str, msg: &Msg) -> ApiResult {
-        let msg = msg.clone().finish().await;
+        let msg = msg
+            .clone()
+            .finish()
+            .await
+            .styled(&self.style_of_channel(channel));
         let path = format!("/channels/{channel}/messages/{message}");
         self.send(Method::PATCH, &path, Some(&msg.payload()), None, &msg.files)
             .await

@@ -11,6 +11,17 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-27-style-banners",
+        date: "2026-12-27",
+        title: "Message style and banners drawn by the bot",
+        items: &[
+            "New Message style section (Server): one color for every message of the bot on the server, or no colored bar at all. Green, orange and red keep meaning success, warning and error.",
+            "Every panel (rules, verification, tickets, roles, staff tasks, resources) can hide its colored bar, next to its side color.",
+            "Tickets: a banner drawn by the bot at the top of each ticket (number, topic, priority), like the welcome cards. With the panel's banner on, the banner is a block of its own.",
+            "Resources: the title can be drawn on a banner too, no picture link needed.",
+        ],
+    },
+    Entry {
         id: "2026-12-27-tickets-resources",
         date: "2026-12-27",
         title: "Ticket priority, pictures and a resources message",
