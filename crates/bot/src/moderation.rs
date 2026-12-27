@@ -778,8 +778,15 @@ pub fn blocked_link(content: &str, allowed: &[String]) -> Option<String> {
                 || is_bare_link(&lower)
         })
         .find_map(|word| {
-            // Markdown links glue text to the URL: start at the scheme.
-            let start = word.to_lowercase().find("http").unwrap_or(0);
+            // Markdown links glue text to the URL: start at the scheme. The
+            // position is searched in the word itself: lowercasing can change
+            // byte lengths ("İ" grows), which shifted the start (a filter
+            // bypass) or cut a character in half (a crash).
+            let start = word
+                .as_bytes()
+                .windows(4)
+                .position(|bytes| bytes.eq_ignore_ascii_case(b"http"))
+                .unwrap_or(0);
             let domain = normalize_domain(&word[start..]);
             let is_allowed = allowed
                 .iter()
@@ -1045,6 +1052,19 @@ mod tests {
     fn links_are_detected() {
         let none: Vec<String> = Vec::new();
         assert_eq!(blocked_link("hello world", &none), None);
+        // Characters that grow when lowercased, glued before the link: the
+        // real domain is still found, and nothing panics.
+        let allowed = vec!["youtube.com".to_owned()];
+        let tricky = format!("{}https://evil.example#youtube.com", "İ".repeat(22));
+        assert_eq!(
+            blocked_link(&tricky, &allowed).as_deref(),
+            Some("evil.example")
+        );
+        let tricky = format!("{}https://éxample.evil/x", "İ".repeat(9));
+        assert_eq!(
+            blocked_link(&tricky, &none).as_deref(),
+            Some("éxample.evil")
+        );
         assert_eq!(
             blocked_link("see https://evil.example/x?y", &none).as_deref(),
             Some("evil.example")

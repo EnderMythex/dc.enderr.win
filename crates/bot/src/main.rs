@@ -232,6 +232,9 @@ async fn dispatch(app: &Arc<App>, kind: &str, d: Value) {
     if matches!(kind, "CHANNEL_CREATE" | "THREAD_CREATE") {
         app.api.note_channel(str_of(&d, "id"), &guild_id);
     }
+    if matches!(kind, "CHANNEL_DELETE" | "THREAD_DELETE") {
+        app.api.forget_channel(str_of(&d, "id"));
+    }
     match kind {
         "READY" => {
             let first = app
