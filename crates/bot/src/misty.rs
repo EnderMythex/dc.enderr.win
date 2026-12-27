@@ -74,7 +74,15 @@ pub async fn command(ctx: &Ctx, name: &str, options: &Options) {
                 match (name, latest) {
                     ("download", _) => ghfeed::download_card(&config.releases, repo, latest),
                     (_, Some(release)) => {
-                        ghfeed::release_card(&config.releases, repo, release, false)
+                        ghfeed::release_message(
+                            &ctx.app,
+                            &config.releases,
+                            repo,
+                            &releases,
+                            release,
+                            false,
+                        )
+                        .await
                     }
                     (_, None) => Msg::warning(
                         "No version yet",

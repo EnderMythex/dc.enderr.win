@@ -312,7 +312,8 @@ mod live {
             download_url: "https://misty-launcher.online/download/setup".into(),
             ..Default::default()
         };
-        let msg = crate::ghfeed::release_card(&settings, "Misty-MC/Misty", latest, false)
+        let extras = crate::ghfeed::ReleaseExtras::default();
+        let msg = crate::ghfeed::release_card(&settings, "Misty-MC/Misty", latest, &extras, false)
             .finish()
             .await;
         std::fs::write(format!("{dir}/release.png"), &msg.files[0].1).unwrap();

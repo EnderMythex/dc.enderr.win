@@ -65,6 +65,11 @@ struct TokenResponse {
 
 type IdentityCache = HashMap<String, (Instant, Option<DiscordUser>)>;
 type ContextCache = HashMap<String, (Instant, Arc<GuildContext>)>;
+type PictureCache = HashMap<String, (Instant, Option<Vec<u8>>)>;
+
+/// How long a GitHub picture is kept.
+const PICTURE_LIFETIME: Duration = Duration::from_secs(6 * 3600);
+const MAX_PICTURE_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Discord {
@@ -73,6 +78,8 @@ pub struct Discord {
     identities: Arc<Mutex<IdentityCache>>,
     /// Server details keyed by token hash and server id.
     contexts: Arc<Mutex<ContextCache>>,
+    /// Pictures of GitHub accounts, for the release banner preview.
+    pictures: Arc<Mutex<PictureCache>>,
     /// Base URL of the Discord API; `DISCORD_API_URL` points it at a mock in tests.
     api: String,
 }
@@ -87,6 +94,7 @@ impl Discord {
             http,
             identities: Arc::default(),
             contexts: Arc::default(),
+            pictures: Arc::default(),
             api: std::env::var("DISCORD_API_URL")
                 .ok()
                 .filter(|url| !url.is_empty())
@@ -268,6 +276,51 @@ impl Discord {
             return None;
         }
         Some(response.bytes().await.ok()?.to_vec())
+    }
+
+    /// The picture of a GitHub account or organization (a project's logo on
+    /// the release banner), kept a few hours. `None` for a name that is not
+    /// one or when GitHub cannot be reached.
+    pub async fn github_picture(&self, owner: &str) -> Option<Vec<u8>> {
+        let valid = (1..=100).contains(&owner.len())
+            && owner
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        if !valid {
+            return None;
+        }
+        let key = owner.to_ascii_lowercase();
+        if let Some((at, picture)) = self.pictures.lock().unwrap().get(&key)
+            && at.elapsed() < PICTURE_LIFETIME
+        {
+            return picture.clone();
+        }
+        let picture = self.download_picture(owner).await;
+        let mut pictures = self.pictures.lock().unwrap();
+        if pictures.len() >= 100 {
+            pictures.clear();
+        }
+        pictures.insert(key, (Instant::now(), picture.clone()));
+        picture
+    }
+
+    async fn download_picture(&self, owner: &str) -> Option<Vec<u8>> {
+        let response = self
+            .http
+            .get(format!("https://github.com/{owner}.png?size=240"))
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .ok()?;
+        let too_big = response
+            .content_length()
+            .is_some_and(|n| n > MAX_PICTURE_BYTES as u64);
+        if !response.status().is_success() || too_big {
+            return None;
+        }
+        let bytes = response.bytes().await.ok()?;
+        (bytes.len() <= MAX_PICTURE_BYTES && dc_core::render::image_type(&bytes).is_some())
+            .then(|| bytes.to_vec())
     }
 
     /// A Discord account, looked up with the bot's token.

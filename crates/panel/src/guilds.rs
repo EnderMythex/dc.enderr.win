@@ -179,6 +179,9 @@ pub struct GuildForm {
     website: String,
     repos: String,
     events: Vec<String>,
+    /// GitHub activity: lines added and removed, commit threads.
+    stats: Option<String>,
+    threads: Option<String>,
     sites: String,
     players_url: String,
     address: String,
@@ -369,8 +372,14 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
         }
         "roles" => config.role_panel.look = look,
         "todo" => config.todo.look = look,
-        "releases" => config.releases.look.color = look.color,
-        "github" => config.github.color = look.color,
+        "releases" => {
+            config.releases.look.color = look.color;
+            config.releases.look.hide_bar = look.hide_bar;
+        }
+        "github" => {
+            config.github.color = look.color;
+            config.github.hide_bar = look.hide_bar;
+        }
         _ => {}
     }
     match module {
@@ -629,6 +638,8 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
             config.github.channel = optional(form.channel);
             config.github.repos = words(&form.repos);
             config.github.events = form.events;
+            config.github.stats = form.stats.is_some();
+            config.github.threads = form.threads.is_some();
         }
         "status" => {
             config.status.enabled = enabled;
@@ -1290,16 +1301,38 @@ pub async fn preview(
     let svg = match image.as_str() {
         // Banner of a panel, drawn from the saved settings.
         "banner-releases.png" => {
+            // A sample version of the repository, with its owner's picture.
             let config = GuildConfig::load(&def.dir, &guild_id)?;
-            let name = config
-                .releases
+            let releases = &config.releases;
+            let (owner, project) = releases
                 .repo
-                .rsplit('/')
-                .next()
-                .filter(|n| !n.is_empty());
-            let title = format!("{} v1.2.0", name.unwrap_or("Project"));
-            let color = config.releases.look.color_or(0x6F9CFF);
-            cards::hero("New version", &title, "Nov 11, 2026, 02:52 UTC", color)
+                .split_once('/')
+                .filter(|(owner, name)| !owner.is_empty() && !name.is_empty())
+                .unwrap_or(("", "Project"));
+            let logo = if owner.is_empty() {
+                None
+            } else {
+                state.discord.github_picture(owner).await
+            };
+            let subtitle = if owner.is_empty() {
+                "Winter update · Nov 11, 2026".to_owned()
+            } else {
+                format!("Winter update · Nov 11, 2026 · by {owner}")
+            };
+            let chips = [
+                cards::Chip::Text("12 commits since v1.1.0".into()),
+                cards::Chip::Lines(1204, 310),
+                cards::Chip::Text("18 files changed".into()),
+            ];
+            cards::release(&cards::ReleaseCard {
+                label: "New version",
+                project,
+                version: "v1.2.0",
+                subtitle: &subtitle,
+                chips: &chips,
+                logo: logo.as_deref(),
+                accent: releases.look.color_or(0x6F9CFF),
+            })
         }
         "ticket-intro.png" => {
             let config = GuildConfig::load(&def.dir, &guild_id)?;
@@ -1560,6 +1593,8 @@ mod tests {
                 channel: CHANNEL.into(),
                 repos: "Misty-MC/Misty, https://github.com/Misty-MC/Misty-Web\nbad".into(),
                 events: vec!["push".into(), "star".into(), "nope".into()],
+                threads: Some("on".into()),
+                hide_bar: Some("on".into()),
                 ..Default::default()
             },
         );
@@ -1568,6 +1603,17 @@ mod tests {
             vec!["Misty-MC/Misty", "Misty-MC/Misty-Web"]
         );
         assert_eq!(config.github.events, vec!["push", "star"]);
+        // A switch left off is saved off; the side bar can be hidden.
+        assert!(!config.github.stats && config.github.threads && config.github.hide_bar);
+        let config = saved(
+            "releases",
+            GuildForm {
+                repo: "Misty-MC/Misty".into(),
+                hide_bar: Some("on".into()),
+                ..Default::default()
+            },
+        );
+        assert!(config.releases.look.hide_bar);
         let config = saved(
             "status",
             GuildForm {

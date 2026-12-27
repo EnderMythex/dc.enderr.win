@@ -844,9 +844,15 @@ html:not(.js) .part-tabs { position: static; }
 .dbtns { display: flex; flex-wrap: wrap; gap: 8px; }
 .dmention { padding: 0 3px; border-radius: 4px; background: rgba(88, 101, 242, 0.3); color: #c9cdfb; font-weight: 500; }
 :root[data-theme="light"] .dmention { color: #505cdc; background: rgba(88, 101, 242, 0.15); }
+.dlink { color: #00a8fc; }
+:root[data-theme="light"] .dlink { color: #006ce7; }
 .dthumb { display: grid; place-items: center; width: 100%; max-width: 420px; aspect-ratio: 16 / 9; border-radius: 8px; background: linear-gradient(135deg, #2b1d47, #151515); color: #949ba4; font-size: 12.5px; }
 .dpost { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--deep); }
 .dthread { display: inline-flex; align-items: baseline; gap: 4px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: 8px; font-size: 13.5px; font-weight: 500; }
+.dthread-card { display: flex; flex-direction: column; gap: 2px; width: 100%; max-width: 420px; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-2); font-size: 13.5px; }
+.dthread-head { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; color: var(--text); }
+.dthread-count { flex: none; color: #00a8fc; }
+:root[data-theme="light"] .dthread-count { color: #006ce7; }
 .dbox:has(> .dbox) { padding: 0; border: none; background: none; gap: 8px; max-width: 560px; width: 100%; }
 .dbox > .dbox { width: 100%; max-width: none; }
 .dline { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; }

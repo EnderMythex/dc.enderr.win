@@ -11,6 +11,18 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-28-github-display",
+        date: "2026-12-28",
+        title: "Prettier releases, line counts and commit threads",
+        items: &[
+            "Release announcements are redone: the banner shows the project's picture (its GitHub owner), the version, its title, day and author, and what changed since the previous version: commits, lines added and removed, files.",
+            "Release notes read well on Discord: short links for pull requests, issues and people, no stray HTML, and the Full Changelog line becomes a Changelog button. Each file shows its system, a direct link and its size; update files (.blockmap, latest.yml) are hidden.",
+            "GitHub activity: each push and pull request shows the lines added and removed and the number of files changed.",
+            "A thread opens under each push with one message per commit: its whole message, its co-authors, its lines and its files. A merged pull request names the thread after its title. Both can be turned off in GitHub activity → Details.",
+            "Fixed: Hide the colored bar did nothing in Releases and GitHub activity.",
+        ],
+    },
+    Entry {
         id: "2026-12-28-redesign",
         date: "2026-12-28",
         title: "A new panel: simpler, clearer, yours",

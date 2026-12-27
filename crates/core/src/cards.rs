@@ -297,6 +297,178 @@ pub fn hero(label: &str, title: &str, subtitle: &str, accent: u32) -> String {
     frame(WIDTH, height, &out)
 }
 
+/// A number on the release banner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Chip {
+    /// Plain text, e.g. "12 commits since 1.4.0".
+    Text(String),
+    /// Text in the banner's color, e.g. "First release".
+    Accent(String),
+    /// Lines added (green) and removed (red).
+    Lines(u64, u64),
+}
+
+/// The banner of a new version.
+pub struct ReleaseCard<'a> {
+    /// "New version", "Pre-release".
+    pub label: &'a str,
+    pub project: &'a str,
+    pub version: &'a str,
+    /// Name of the release, date, author.
+    pub subtitle: &'a str,
+    pub chips: &'a [Chip],
+    /// Picture of the project (its GitHub owner's); its initial otherwise.
+    pub logo: Option<&'a [u8]>,
+    pub accent: u32,
+}
+
+const GREEN: &str = "#3ecf8e";
+const RED: &str = "#ff5c5c";
+
+/// The accent, or white when it is too dark to read on the black card.
+fn readable(accent: u32) -> String {
+    let channel = |shift: u32| {
+        let c = ((accent >> shift) & 0xFF) as f32 / 255.0;
+        if c <= 0.039_28 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
+    if luminance < 0.06 {
+        TEXT.to_owned()
+    } else {
+        format!("#{:06x}", accent & 0xFF_FFFF)
+    }
+}
+
+/// `text` cut to fit `room` pixels at `size` (bold), escaped.
+fn fit_width(text: &str, size: f32, room: f32) -> String {
+    if text_width(text, size * 1.06) <= room {
+        return fit_text(text, 200);
+    }
+    let mut kept = String::new();
+    for c in text.chars() {
+        let next = format!("{kept}{c}…");
+        if text_width(&next, size * 1.06) > room {
+            break;
+        }
+        kept.push(c);
+    }
+    fit_text(&format!("{}…", kept.trim_end()), 200)
+}
+
+/// Release banner: the project's picture, the version in color, the date
+/// and author, then chips with the changes since the previous version.
+pub fn release(card: &ReleaseCard) -> String {
+    use base64::Engine;
+    let height = if card.chips.is_empty() { 250 } else { 306 };
+    let accent = format!("#{:06x}", card.accent & 0xFF_FFFF);
+    let bright = readable(card.accent);
+    let (lx, ly, side) = (72, 62, 120);
+    let mut out = String::new();
+    let logo = card
+        .logo
+        .and_then(|bytes| Some((bytes, crate::render::image_type(bytes)?)));
+    match logo {
+        Some((bytes, mime)) => {
+            let _ = write!(
+                out,
+                r##"<clipPath id="logo"><rect x="{lx}" y="{ly}" width="{side}" height="{side}" rx="28"/></clipPath>
+<image href="data:{mime};base64,{}" x="{lx}" y="{ly}" width="{side}" height="{side}" clip-path="url(#logo)" preserveAspectRatio="xMidYMid slice"/>
+<rect x="{lx}" y="{ly}" width="{side}" height="{side}" rx="28" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2"/>"##,
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            );
+        }
+        None => {
+            let initial: String = card
+                .project
+                .chars()
+                .find(|c| c.is_alphanumeric())
+                .map_or("#".to_owned(), |c| c.to_uppercase().collect());
+            let _ = write!(
+                out,
+                r##"<rect x="{lx}" y="{ly}" width="{side}" height="{side}" rx="28" fill="{accent}" fill-opacity="0.14" stroke="{accent}" stroke-opacity="0.5" stroke-width="2"/>
+<text x="{}" y="{}" font-size="60" font-weight="700" fill="{bright}" text-anchor="middle">{}</text>"##,
+                lx + side / 2,
+                ly + side / 2 + 21,
+                fit_text(&initial, 2),
+            );
+        }
+    }
+    // Label, then the project and its version (in color) on one line.
+    let x = lx + side + 30;
+    let room = (WIDTH - 72 - x) as f32;
+    let version: String = card.version.chars().take(24).collect();
+    let mut size = 46.0;
+    let version_width = |size: f32| text_width(&version, size * 1.06) + size * 0.3;
+    if text_width(card.project, size * 1.06) + version_width(size) > room {
+        size = 38.0;
+    }
+    let project = fit_width(card.project, size, room - version_width(size));
+    let _ = write!(
+        out,
+        r##"<text x="{}" y="96" font-size="17" font-weight="600" fill="{bright}" letter-spacing="4">{}</text>
+<text x="{x}" y="149" font-size="{size}" font-weight="700" fill="{TEXT}">{project} <tspan fill="{bright}">{}</tspan></text>"##,
+        x + 2,
+        fit_text(&card.label.to_uppercase(), 40),
+        fit_text(&version, 24),
+    );
+    if !card.subtitle.is_empty() {
+        let _ = write!(
+            out,
+            r##"<text x="{}" y="187" font-size="21" fill="{MUTED}">{}</text>"##,
+            x + 2,
+            fit_text(card.subtitle, 60)
+        );
+    }
+    // Chips, as many as fit on the line.
+    let (top, chip_h) = (216, 42);
+    let mut cx = lx as f32;
+    for chip in card.chips {
+        let parts: Vec<(String, &str)> = match chip {
+            Chip::Text(text) => vec![(text.clone(), "#d4d4d4")],
+            Chip::Accent(text) => vec![(text.clone(), bright.as_str())],
+            Chip::Lines(added, removed) => vec![
+                (format!("+{}", thousands(*added)), GREEN),
+                (format!("–{}", thousands(*removed)), RED),
+            ],
+        };
+        let gap = 12.0;
+        let inner: f32 = parts.iter().map(|(t, _)| text_width(t, 19.0)).sum::<f32>()
+            + gap * (parts.len() as f32 - 1.0);
+        let width = inner + 40.0;
+        if cx + width > (WIDTH - 72) as f32 {
+            break;
+        }
+        let mut spans = String::new();
+        for (index, (text, color)) in parts.iter().enumerate() {
+            let dx = if index == 0 { 0.0 } else { gap };
+            let _ = write!(
+                spans,
+                r##"<tspan dx="{dx}" fill="{color}">{}</tspan>"##,
+                fit_text(text, 60)
+            );
+        }
+        let _ = write!(
+            out,
+            r##"<rect x="{cx}" y="{top}" width="{width}" height="{chip_h}" rx="21" fill="#0d0d0d" fill-opacity="0.85" stroke="#2c2c2c"/>
+<text x="{}" y="{}" font-size="19" font-weight="600">{spans}</text>"##,
+            cx + 20.0,
+            top + 28,
+        );
+        cx += width + 12.0;
+    }
+    let _ = write!(
+        out,
+        r##"<rect x="28" y="{}" width="{}" height="5" fill="{accent}"/>"##,
+        height - 33,
+        WIDTH - 56
+    );
+    frame(WIDTH, height, &out)
+}
+
 /// State of a website at one check of the status panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -580,6 +752,54 @@ pub fn leaderboard(server: &str, rows: &[LeaderboardRow]) -> String {
         );
     }
     frame(WIDTH, height, &out)
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    fn release_banners_draw() {
+        let chips = vec![
+            Chip::Text("12 commits since 1.4.0".into()),
+            Chip::Lines(1204, 310),
+            Chip::Text("18 files changed".into()),
+            Chip::Accent("A chip too many to fit on the line, really".into()),
+        ];
+        let card = ReleaseCard {
+            label: "New version",
+            project: "Mistly-Installer",
+            version: "1.4.1",
+            subtitle: "Nov 11, 2026 · by EnderMythex",
+            chips: &chips,
+            logo: None,
+            accent: 0x6F9CFF,
+        };
+        let svg = release(&card);
+        assert!(svg.contains(r##"<tspan dx="0" fill="#3ecf8e">"##));
+        assert!(svg.contains(r##"<tspan fill="#6f9cff">1.4.1</tspan>"##));
+        assert!(svg.contains("+1,204") && svg.contains("–310"));
+        assert!(!svg.contains("A chip too many"));
+        assert!(svg.contains(r#"height="306""#));
+        let png = crate::render::png_with(&svg, None).unwrap();
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+
+        // A long name is cut, the version is kept; a dark color is not used
+        // for text; no chips: the short banner.
+        let long = ReleaseCard {
+            project: "A-really-very-long-project-name-that-cannot-fit",
+            version: "v10.20.30-beta.4",
+            chips: &[],
+            accent: 0x101010,
+            ..card
+        };
+        let svg = release(&long);
+        assert!(svg.contains("…") && svg.contains("v10.20.30-beta.4"));
+        assert!(svg.contains(r#"height="250""#));
+        assert!(svg.contains(&format!(r#"fill="{TEXT}" letter-spacing="4""#)));
+        assert!(!svg.contains("#101010\" letter-spacing"));
+        crate::render::png_with(&svg, None).unwrap();
+    }
 }
 
 #[cfg(test)]

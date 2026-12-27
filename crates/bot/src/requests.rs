@@ -156,7 +156,10 @@ async fn test(app: &App, guild_id: &str, module: &str, user_id: &str) -> Result<
                 let Some(latest) = crate::github::latest(&releases) else {
                     return Err(format!("{repo} has no release yet."));
                 };
-                let msg = marked(crate::ghfeed::release_card(&settings, repo, latest, false));
+                let msg = marked(
+                    crate::ghfeed::release_message(app, &settings, repo, &releases, latest, false)
+                        .await,
+                );
                 app.api
                     .send_message(&channel, &msg)
                     .await
@@ -180,7 +183,38 @@ async fn test(app: &App, guild_id: &str, module: &str, user_id: &str) -> Result<
             let Some(repo) = feed.repos.first() else {
                 return missing("a repository");
             };
-            (channel, marked(crate::ghfeed::sample(app, repo).await?))
+            let wants = crate::ghfeed::Wants {
+                stats: feed.stats,
+                threads: feed.threads,
+            };
+            let activity = crate::ghfeed::sample(app, repo, wants).await?;
+            let place = channel_label(app, guild_id, &channel);
+            // The card, then the thread with the commit when it is on.
+            return match crate::ghfeed::post(app, guild_id, feed, &activity, true).await {
+                Ok(None) if feed.threads => Ok(format!(
+                    "Test sent to {place}, with the commit in a thread under it."
+                )),
+                Ok(None) => Ok(format!("Test sent to {place}.")),
+                Ok(Some(error)) => {
+                    let why = match error {
+                        crate::api::ApiError::Status { status: 403, .. }
+                        | crate::api::ApiError::Status { code: 50013, .. } => {
+                            "The bot needs the Create Public Threads and Send Messages in \
+                             Threads permissions in that channel."
+                                .to_owned()
+                        }
+                        other => other.user_message(),
+                    };
+                    Err(format!(
+                        "The card was sent to {place}, but the commit thread could not be \
+                         opened. {why}"
+                    ))
+                }
+                Err(error) => {
+                    tracing::warn!(guild = guild_id, module, %error, "sending a test failed");
+                    Err(error.user_message())
+                }
+            };
         }
         "status" | "games" => {
             // (panel kind, panel) of the status panel or of each game server.
