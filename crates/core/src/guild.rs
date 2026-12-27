@@ -67,6 +67,7 @@ pub struct GuildConfig {
     pub todo: Todo,
     pub forum: ForumReply,
     pub automod: AutoMod,
+    pub resources: Resources,
 }
 
 /// How a panel looks on Discord: the color of its side bar and an optional
@@ -992,7 +993,29 @@ pub struct Tickets {
     /// Topics answered with a link instead of a ticket (a bug report sent
     /// to a bug tracker), with a button to open the ticket anyway.
     pub redirects: Vec<TicketRedirect>,
+    /// Members pick how important their ticket is (low to urgent) from a
+    /// menu in the ticket; the color of the ticket follows it.
+    pub priority: bool,
+    /// Picture (`https://`) at the top of every ticket's first message.
+    pub image: String,
+    /// Picture (`https://`) shown above the panel, in its own block.
+    pub panel_image: String,
+    /// First words in a new ticket; `{user}` mentions the member. Empty:
+    /// a default sentence.
+    pub greeting: String,
 }
+
+/// How important a ticket is, as the member picked it.
+pub const TICKET_PRIORITIES: [(&str, &str, &str, u32); 4] = [
+    // (emoji, English, French, color)
+    ("🟢", "Low", "Faible", 0x3ECF8E),
+    ("🟡", "Normal", "Normale", 0xF5C542),
+    ("🟠", "High", "Haute", 0xF5A524),
+    ("🔴", "Urgent", "Urgente", 0xFF5C5C),
+];
+
+/// The priority of new tickets (Normal).
+pub const DEFAULT_PRIORITY: usize = 1;
 
 /// Most topics answered with a link.
 pub const MAX_TICKET_REDIRECTS: usize = 5;
@@ -1037,6 +1060,106 @@ pub fn ticket_redirect(topic: &str, url: &str, text: &str) -> Option<TicketRedir
         topic: topic.chars().take(80).collect(),
         url: url.to_owned(),
         text: text.chars().take(1000).collect(),
+    })
+}
+
+/// A message gathering every useful link (website, downloads, socials),
+/// grouped in sections, kept up to date in a channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Resources {
+    pub enabled: bool,
+    pub channel: Option<String>,
+    pub title: String,
+    pub text: String,
+    /// Picture (`https://`) at the top of the message.
+    pub image: String,
+    /// Small text at the bottom.
+    pub footer: String,
+    pub links: Vec<ResourceLink>,
+    pub look: Look,
+}
+
+impl Default for Resources {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            channel: None,
+            title: "Resources".into(),
+            text: "Every official link in one place.".into(),
+            image: String::new(),
+            footer: String::new(),
+            links: Vec::new(),
+            look: Look::default(),
+        }
+    }
+}
+
+/// One link of the resources message. With a description it gets its own
+/// line and a button on the right; without one, it is a button among the
+/// others at the end of its section.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResourceLink {
+    /// Section title ("Play now"); links of a section are shown together.
+    pub section: String,
+    pub label: String,
+    pub description: String,
+    /// Text of the button; empty: "Open".
+    pub button: String,
+    pub url: String,
+}
+
+/// Most links of the resources message.
+pub const MAX_RESOURCE_LINKS: usize = 20;
+/// Discord shows at most 40 components in a message.
+pub const MAX_MESSAGE_COMPONENTS: usize = 40;
+
+impl Resources {
+    /// The links grouped by section, in the order of their first link.
+    pub fn sections(&self) -> Vec<(&str, Vec<&ResourceLink>)> {
+        let mut sections: Vec<(&str, Vec<&ResourceLink>)> = Vec::new();
+        for link in &self.links {
+            match sections.iter_mut().find(|(name, _)| *name == link.section) {
+                Some((_, links)) => links.push(link),
+                None => sections.push((&link.section, vec![link])),
+            }
+        }
+        sections
+    }
+
+    /// Components Discord counts for this message (see the bot's layout).
+    pub fn components(&self) -> usize {
+        // Container, title and text, footer (separator and text).
+        let mut count = 2 + usize::from(!self.image.is_empty());
+        if !self.footer.is_empty() {
+            count += 2;
+        }
+        for (name, links) in self.sections() {
+            count += 1 + usize::from(!name.is_empty());
+            let lines = links.iter().filter(|l| !l.description.is_empty()).count();
+            let buttons = links.len() - lines;
+            count += lines * 3 + buttons + buttons.div_ceil(5);
+        }
+        count
+    }
+}
+
+/// A resource link from its fields; `None` without a name or a valid link.
+pub fn resource_link(
+    section: &str,
+    label: &str,
+    description: &str,
+    button: &str,
+    url: &str,
+) -> Option<ResourceLink> {
+    let (label, url) = (label.trim(), url.trim());
+    (!label.is_empty() && valid_link(url)).then(|| ResourceLink {
+        section: section.trim().chars().take(80).collect(),
+        label: label.chars().take(80).collect(),
+        description: description.trim().chars().take(200).collect(),
+        button: button.trim().chars().take(40).collect(),
+        url: url.to_owned(),
     })
 }
 
@@ -1085,6 +1208,10 @@ impl Default for Tickets {
             look: Look::default(),
             questions: false,
             redirects: Vec::new(),
+            priority: true,
+            image: String::new(),
+            panel_image: String::new(),
+            greeting: String::new(),
         }
     }
 }
@@ -1294,6 +1421,31 @@ impl GuildConfig {
         topics.dedup();
         topics.truncate(MAX_TOPICS);
         self.tickets.max_open = self.tickets.max_open.clamp(1, 5);
+        clean_url(&mut self.tickets.image);
+        clean_url(&mut self.tickets.panel_image);
+        self.tickets.greeting = self
+            .tickets
+            .greeting
+            .trim()
+            .chars()
+            .take(MAX_TEXT)
+            .collect();
+
+        let resources = &mut self.resources;
+        clean_id(&mut resources.channel);
+        clean_text(&mut resources.title, MAX_TITLE, &Resources::default().title);
+        resources.text = resources.text.trim().chars().take(MAX_TEXT).collect();
+        resources.footer = resources.footer.trim().chars().take(300).collect();
+        clean_url(&mut resources.image);
+        resources.look.sanitize();
+        resources.links = std::mem::take(&mut resources.links)
+            .iter()
+            .filter_map(|l| resource_link(&l.section, &l.label, &l.description, &l.button, &l.url))
+            .take(MAX_RESOURCE_LINKS)
+            .collect();
+        while resources.components() > MAX_MESSAGE_COMPONENTS {
+            resources.links.pop();
+        }
 
         self.xp.min_xp = self.xp.min_xp.clamp(1, 500);
         self.xp.max_xp = self.xp.max_xp.clamp(self.xp.min_xp, 500);

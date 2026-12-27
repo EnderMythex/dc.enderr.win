@@ -104,6 +104,14 @@ pub async fn init(db: &SqlitePool) -> Result<(), sqlx::Error> {
     ] {
         sqlx::query(statement).execute(db).await?;
     }
+    // Columns added later: an error means the column is already there.
+    for statement in [
+        "ALTER TABLE tickets ADD COLUMN priority INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE tickets ADD COLUMN answers TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE tickets ADD COLUMN message_id TEXT NOT NULL DEFAULT ''",
+    ] {
+        let _ = sqlx::query(statement).execute(db).await;
+    }
     Ok(())
 }
 
@@ -206,6 +214,12 @@ pub struct Ticket {
     pub topic: String,
     pub claimed_by: Option<String>,
     pub opened_at: i64,
+    /// Index in `TICKET_PRIORITIES`.
+    pub priority: i64,
+    /// Answers to the form, shown in the first message.
+    pub answers: String,
+    /// The first message of the ticket (redrawn on claim and priority).
+    pub message_id: String,
 }
 
 pub async fn next_ticket_number(db: &SqlitePool, guild: &str) -> Result<i64, sqlx::Error> {
@@ -225,8 +239,8 @@ pub async fn insert_ticket(
     ticket: &Ticket,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO tickets (channel_id, guild_id, user_id, number, topic, opened_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO tickets (channel_id, guild_id, user_id, number, topic, opened_at, priority, answers)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&ticket.channel_id)
     .bind(guild)
@@ -234,6 +248,8 @@ pub async fn insert_ticket(
     .bind(ticket.number)
     .bind(&ticket.topic)
     .bind(ticket.opened_at)
+    .bind(ticket.priority)
+    .bind(&ticket.answers)
     .execute(db)
     .await?;
     Ok(())
@@ -241,7 +257,7 @@ pub async fn insert_ticket(
 
 pub async fn get_ticket(db: &SqlitePool, channel: &str) -> Result<Option<Ticket>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT channel_id, user_id, number, topic, claimed_by, opened_at
+        "SELECT channel_id, user_id, number, topic, claimed_by, opened_at, priority, answers, message_id
          FROM tickets WHERE channel_id = ?",
     )
     .bind(channel)
@@ -275,6 +291,32 @@ pub async fn claim_ticket(
     .execute(db)
     .await?;
     Ok(result.rows_affected() == 1)
+}
+
+pub async fn set_ticket_priority(
+    db: &SqlitePool,
+    channel: &str,
+    priority: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tickets SET priority = ? WHERE channel_id = ?")
+        .bind(priority)
+        .bind(channel)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_ticket_message(
+    db: &SqlitePool,
+    channel: &str,
+    message: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tickets SET message_id = ? WHERE channel_id = ?")
+        .bind(message)
+        .bind(channel)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 pub async fn delete_ticket(db: &SqlitePool, channel: &str) -> Result<(), sqlx::Error> {
@@ -473,9 +515,19 @@ mod tests {
             topic: "Help".into(),
             claimed_by: None,
             opened_at: 0,
+            priority: 1,
+            answers: "**Steps**\nClick".into(),
+            message_id: String::new(),
         };
+        // Starting again (columns already added) is fine.
+        init(&db).await.unwrap();
         insert_ticket(&db, "g", &ticket).await.unwrap();
         assert_eq!(open_tickets(&db, "g", "u").await.unwrap(), ["c1"]);
+        set_ticket_priority(&db, "c1", 3).await.unwrap();
+        set_ticket_message(&db, "c1", "m1").await.unwrap();
+        let saved = get_ticket(&db, "c1").await.unwrap().unwrap();
+        assert_eq!((saved.priority, saved.message_id.as_str()), (3, "m1"));
+        assert_eq!(saved.answers, ticket.answers);
         assert!(claim_ticket(&db, "c1", "staff").await.unwrap());
         assert!(!claim_ticket(&db, "c1", "other").await.unwrap());
         delete_ticket(&db, "c1").await.unwrap();

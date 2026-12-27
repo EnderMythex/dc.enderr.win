@@ -1784,6 +1784,15 @@ fn guild_fields(
                 }))
                 (part("look", html! {
                     (look_fields(&tickets.look, true))
+                    (field("panel_image", "Panel picture", "Optional https:// link to a picture (PNG, JPG, GIF), shown in its own block above the panel. Tip: post the picture in a Discord channel of yours and copy its link, or use your website.", html! {
+                        input #panel_image type="url" name="panel_image" value=(tickets.panel_image) maxlength="300" placeholder="https://example.com/support-banner.png";
+                    }))
+                    h2.section-title { "Inside a ticket" }
+                    (switch("priority", "Let members pick a priority", "A menu in the ticket: Low 🟢, Normal 🟡, High 🟠 or Urgent 🔴. The member and the staff can change it; the ticket's color follows it, and Urgent pings the staff roles.", tickets.priority))
+                    (field("image_url", "Ticket picture", "Optional https:// link to a picture shown at the top of each new ticket.", html! {
+                        input #image_url type="url" name="image_url" value=(tickets.image) maxlength="300" placeholder="https://example.com/ticket.png";
+                    }))
+                    (textarea("greeting", "Greeting", "First words of a new ticket. {user} mentions the member. Empty: a short default sentence (in French for French topics).", &tickets.greeting, 3, 1800))
                     (switch("questions", "Ask questions before opening", "A form opens first; the answers are posted in the ticket. Topics with \"bug\" in their name ask for the steps, what happened, what was expected, whether it happens every time and a crash code; topics about an idea or a feature ask for the idea, why and how; the others ask for the request. In French when the topic is in French.", tickets.questions))
                 }))
             }
@@ -2129,6 +2138,46 @@ fn guild_fields(
                 }
             }
         }
+        "resources" => {
+            let resources = &config.resources;
+            html! {
+                h2 { "Resources" }
+                p.muted { "One message gathering every useful link of your server: website, downloads, socials, docs… grouped in sections. The bot posts it and keeps it up to date when you save." }
+                (switch("enabled", "Post the resources message", "", resources.enabled))
+                (channel_select("channel", "Channel", "Tip: a read-only channel such as #resources.", text_channels(), &resources.channel))
+                (field("title", "Title", "", html! {
+                    input #title type="text" name="title" value=(resources.title) maxlength="80" required;
+                }))
+                (textarea("text", "Text under the title", "", &resources.text, 3, 1800))
+                (field("image_url", "Picture", "Optional https:// link to a banner shown at the top.", html! {
+                    input #image_url type="url" name="image_url" value=(resources.image) maxlength="300" placeholder="https://example.com/banner.png";
+                }))
+                (row_editor(
+                    "Links",
+                    "Links with the same section are shown together, in the order of their first link. With a description, a link gets its own line and a button on the right (Open, Download, Join…); without one, it is a button among the others at the end of its section. Discord shows 40 elements per message at most: extra links are left out.",
+                    "Add a link",
+                    dc_core::guild::MAX_RESOURCE_LINKS,
+                    |index| {
+                        let link = resources.links.get(index);
+                        let cell = |f: fn(&dc_core::guild::ResourceLink) -> &str| link.map_or("", f);
+                        html! {
+                            (row_input("res_section", "Section", cell(|l| &l.section), "Play now", 80, "text"))
+                            (row_input("res_label", "Name", cell(|l| &l.label), "Play in your browser", 80, "text"))
+                            (row_input("res_description", "Description (optional)", cell(|l| &l.description), "Empty: a button with the others", 200, "text"))
+                            (row_input("res_button", "Button", cell(|l| &l.button), "Open", 40, "text"))
+                            label.rows-field.wide {
+                                span.label-text { "Link" }
+                                input type="url" name="res_url" value=(cell(|l| &l.url)) placeholder="https://example.com" maxlength="512";
+                            }
+                        }
+                    },
+                ))
+                (field("footer", "Footer", "Small text at the bottom, e.g. Need a hand? Open a ticket.", html! {
+                    input #footer type="text" name="footer" value=(resources.footer) maxlength="300";
+                }))
+                (look_fields(&resources.look, false))
+            }
+        }
         "forum" => {
             let forum = &config.forum;
             let forums: Vec<(&str, String)> = context
@@ -2262,6 +2311,18 @@ fn discord_message_colored(bot: &BotView, blocks: Markup, accent: Option<u32>) -
             }
         }
     }
+}
+
+/// A picture given by its link, in a preview: pictures from other sites
+/// are not loaded by the panel (privacy and its security rules), so a
+/// placeholder names the site.
+fn picture(url: &str) -> Markup {
+    let host = url
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    html! { div.dthumb { "Picture from " (host) } }
 }
 
 /// The banner of a panel in the preview, or its text title.
@@ -2572,48 +2633,125 @@ fn guild_preview(
         }
         "tickets" => {
             let tickets = &config.tickets;
-            PREVIEW_ACCENT.with(|a| a.set(Some(tickets.look.color_or(0xEDEDED))));
+            let color = tickets.look.color_or(0xEDEDED);
+            let accent = Some(format!("#{color:06x}"));
             let blocks = html! {
-                (look_heading(&tickets.look, &tickets.title, base, "tickets"))
-                p.dtext data-live="text" { (tickets.text) }
-                @if tickets.topics.is_empty() {
-                    span.dbtn { "Open a ticket" }
-                } @else {
-                    span.dselect { "Choose a topic to open a ticket" }
+                @if !tickets.panel_image.is_empty() {
+                    div.dbox data-accent=[accent.clone()] { (picture(&tickets.panel_image)) }
                 }
-            };
-            let extra = match tickets.redirects.first() {
-                Some(redirect) => {
-                    let topic = tickets
-                        .topics
-                        .iter()
-                        .find(|t| t.to_lowercase().contains(&redirect.topic.to_lowercase()))
-                        .unwrap_or(&redirect.topic);
-                    let text = if redirect.text.trim().is_empty() {
-                        format!(
-                            "For this topic, please use this page: {}\nIf you need a team member, click “Human assistance”.",
-                            redirect.url
-                        )
-                    } else {
-                        redirect.text.replace("{url}", &redirect.url)
-                    };
-                    html! {
-                        p.hint { "When a member picks “" (topic) "”, they first get this, visible only to them:" }
-                        (discord_message_colored(bot, html! {
-                            p.dtitle.small { (topic) }
-                            p.dtext { (text) }
-                            div.dbtns { span.dbtn { "Open the page ↗" } span.dbtn { "Human assistance" } }
-                            p.dsmall { "Only you can see this" }
-                        }, Some(tickets.look.color_or(0x7AA2FF))))
+                div.dbox data-accent=[accent.clone()] {
+                    (look_heading(&tickets.look, &tickets.title, base, "tickets"))
+                    p.dtext data-live="text" { (tickets.text) }
+                }
+                div.dbox data-accent=[accent] {
+                    @if tickets.topics.is_empty() {
+                        div.dline {
+                            div { p.dtext { strong { "Need assistance?" } } p.dsmall { "A private channel with the staff opens for you." } }
+                            span.dbtn.ok { "Open a ticket" }
+                        }
+                    } @else {
+                        p.dtext { strong { "Need assistance?" } }
+                        p.dsmall { "Pick a topic: a private channel with the staff opens for you." }
+                        span.dselect { "Choose a topic to open a ticket" }
                     }
                 }
-                None => html! {},
             };
+            let topic = tickets.topics.first().map_or("New ticket", String::as_str);
+            let (emoji, english, _, priority_color) =
+                dc_core::guild::TICKET_PRIORITIES[dc_core::guild::DEFAULT_PRIORITY];
+            let intro_color = if tickets.priority {
+                priority_color
+            } else {
+                tickets.look.color_or(0xEDEDED)
+            };
+            let greeting = if tickets.greeting.trim().is_empty() {
+                "Hello {user}! Describe your request here; the staff will answer as soon as possible."
+            } else {
+                tickets.greeting.as_str()
+            };
+            let mut extra = html! {
+                p.hint { "When a member opens a ticket, its first message:" }
+                (discord_message_colored(bot, html! {
+                    @if !tickets.image.is_empty() { (picture(&tickets.image)) }
+                    p.dsmall { "TICKET #0001" }
+                    p.dtitle { (topic) }
+                    p.dtext { (greeting.replace("{user}", &format!("@{me}"))) }
+                    div.dsep {}
+                    p.dtext { strong { "⏳ Waiting for a staff member" } }
+                    p.dsmall {
+                        @if tickets.priority { (emoji) " " (english) " · " }
+                        "🕒 opened just now"
+                    }
+                    div.dbtns { span.dbtn.danger { "🔒 Close" } span.dbtn.ok { "🙋 Claim" } }
+                    @if tickets.priority { span.dselect { (emoji) " " (english) } }
+                }, Some(intro_color)))
+            };
+            if let Some(redirect) = tickets.redirects.first() {
+                let topic = tickets
+                    .topics
+                    .iter()
+                    .find(|t| t.to_lowercase().contains(&redirect.topic.to_lowercase()))
+                    .unwrap_or(&redirect.topic);
+                let text = if redirect.text.trim().is_empty() {
+                    format!(
+                        "For this topic, please use this page: {}\nIf you need a team member, click “Human assistance”.",
+                        redirect.url
+                    )
+                } else {
+                    redirect.text.replace("{url}", &redirect.url)
+                };
+                extra = html! {
+                    (extra)
+                    p.hint { "When a member picks “" (topic) "”, they first get this, visible only to them:" }
+                    (discord_message_colored(bot, html! {
+                        p.dtitle.small { (topic) }
+                        p.dtext { (text) }
+                        div.dbtns { span.dbtn { "Open the page ↗" } span.dbtn { "Human assistance" } }
+                        p.dsmall { "Only you can see this" }
+                    }, Some(tickets.look.color_or(0x7AA2FF))))
+                };
+            }
             (
                 blocks,
                 extra,
                 "Post the panel again",
                 "Deletes the ticket panel and posts it again at the bottom of its channel.",
+            )
+        }
+        "resources" => {
+            let resources = &config.resources;
+            PREVIEW_ACCENT.with(|a| a.set(Some(resources.look.color_or(0xEDEDED))));
+            let blocks = html! {
+                @if !resources.image.is_empty() { (picture(&resources.image)) }
+                p.dtitle data-live="title" { (resources.title) }
+                @if !resources.text.is_empty() { p.dtext data-live="text" { (resources.text) } }
+                @for (name, links) in resources.sections() {
+                    div.dsep {}
+                    @if !name.is_empty() { p.dtitle.small { (name) } }
+                    @for link in links.iter().filter(|l| !l.description.is_empty()) {
+                        div.dline {
+                            div { p.dtext { strong { (link.label) } } p.dsmall { (link.description) } }
+                            span.dbtn { (if link.button.is_empty() { "Open" } else { &link.button }) " ↗" }
+                        }
+                    }
+                    @let buttons: Vec<_> = links.iter().filter(|l| l.description.is_empty()).collect();
+                    @if !buttons.is_empty() {
+                        div.dbtns { @for link in buttons { span.dbtn { (link.label) " ↗" } } }
+                    }
+                }
+                @if resources.links.is_empty() {
+                    p.dsmall { "Add links below: they show here, grouped by section." }
+                }
+                @if !resources.footer.is_empty() {
+                    div.dsep {}
+                    p.dsmall { (resources.footer) }
+                }
+            };
+            (
+                blocks,
+                html! {},
+                "Post the message again",
+                "Deletes the resources message and posts it again at the bottom of its channel.",
             )
         }
         "forum" => {
@@ -2948,6 +3086,7 @@ fn section_on(config: &GuildConfig, id: &str) -> Option<bool> {
         "games" => config.games.enabled && !config.games.servers.is_empty(),
         "todo" => config.todo.enabled,
         "forum" => config.forum.enabled,
+        "resources" => config.resources.enabled,
         _ => return None,
     })
 }
@@ -2960,7 +3099,10 @@ const NAV_GROUPS: &[(&str, &[&str])] = &[
         &["welcome", "rules", "verification", "roles", "levels"],
     ),
     ("Protection", &["links", "security", "automod", "reminders"]),
-    ("Community", &["tickets", "forum", "todo", "assistant"]),
+    (
+        "Community",
+        &["tickets", "resources", "forum", "todo", "assistant"],
+    ),
     (
         "Integrations",
         &["twitch", "releases", "github", "status", "games"],
@@ -3000,6 +3142,9 @@ fn section_icon(id: &str) -> &'static str {
         }
         "status" => r#"<path d="M3 12h4l3-7 4 14 3-7h4"/>"#,
         "forum" => r#"<path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5"/>"#,
+        "resources" => {
+            r#"<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>"#
+        }
         "todo" => {
             r#"<path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9M11 12h9M11 18h9"/>"#
         }
@@ -3406,6 +3551,37 @@ mod render_tests {
             url: "https://mistly.cc/bugs".into(),
         }];
         config.welcome.thread = true;
+        config.tickets.panel_image = "https://mistly.cc/support.png".into();
+        config.tickets.image = "https://mistly.cc/ticket.png".into();
+        let link = |section: &str, label: &str, description: &str, button: &str| {
+            dc_core::guild::resource_link(section, label, description, button, "https://mistly.cc")
+                .unwrap()
+        };
+        config.resources.image = "https://mistly.cc/banner.png".into();
+        config.resources.footer = "Need a hand? Open a ticket in the support channel.".into();
+        config.resources.links = vec![
+            link(
+                "Play now",
+                "Play in your browser",
+                "No download, works on phone and desktop",
+                "Open",
+            ),
+            link(
+                "Play now",
+                "Discord Activity",
+                "Play together, right in a voice channel",
+                "Join",
+            ),
+            link(
+                "Beta downloads",
+                "Android app (beta)",
+                "APK · Google Play release coming soon",
+                "Download",
+            ),
+            link("Community and help", "Website", "", ""),
+            link("Community and help", "Discord server", "", ""),
+            link("Community and help", "Docs", "", ""),
+        ];
         config.games.servers.push(dc_core::guild::GameServer {
             kind: dc_core::guild::GameKind::Rust,
             address: "1.2.3.4:28018".into(),

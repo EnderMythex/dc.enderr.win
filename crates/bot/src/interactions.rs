@@ -409,6 +409,7 @@ async fn component(ctx: &Ctx) {
         "ticket:open" | "ticket:topic" => tickets::open(ctx).await,
         id if id.starts_with(tickets::HUMAN_PREFIX) => tickets::human(ctx).await,
         "ticket:claim" => tickets::claim(ctx).await,
+        "ticket:priority" => tickets::set_priority(ctx).await,
         "ticket:close" => tickets::ask_close(ctx).await,
         "ticket:close:yes" => tickets::close(ctx).await,
         "ticket:close:no" => tickets::cancel_close(ctx).await,

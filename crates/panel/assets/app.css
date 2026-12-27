@@ -921,3 +921,8 @@ html.loading { cursor: progress; }
 .checks-filter { width: 100%; margin-bottom: 8px; }
 .warn-text { color: var(--warn); }
 .limits-form { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.dbox:has(> .dbox) { padding: 0; border: none; background: none; gap: 8px; max-width: 560px; width: 100%; }
+.dbox > .dbox { width: 100%; max-width: none; }
+.dline { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; }
+.dsep { width: 100%; border-top: 1px solid var(--border-strong); }
+.dbtn.danger { background: #da373c; color: #fff; }

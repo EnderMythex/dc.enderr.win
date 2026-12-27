@@ -51,6 +51,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("games", "Game servers"),
     ("todo", "Staff tasks"),
     ("forum", "Forum replies"),
+    ("resources", "Resources"),
 ];
 
 /// Sections only bots with a given command pack have. None today: every
@@ -270,6 +271,16 @@ pub struct GuildForm {
     log_channels: Option<String>,
     log_members: Option<String>,
     log_moderation: Option<String>,
+    priority: Option<String>,
+    image_url: String,
+    panel_image: String,
+    greeting: String,
+    footer: String,
+    res_section: Vec<String>,
+    res_label: Vec<String>,
+    res_description: Vec<String>,
+    res_button: Vec<String>,
+    res_url: Vec<String>,
 }
 
 fn optional(value: String) -> Option<String> {
@@ -329,6 +340,7 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
         "rules" => config.rules.look = look,
         "verification" => config.rules.verify_look = look,
         "tickets" => config.tickets.look = look,
+        "resources" => config.resources.look = look,
         "roles" => config.role_panel.look = look,
         "todo" => config.todo.look = look,
         "releases" => config.releases.look.color = look.color,
@@ -383,6 +395,10 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
             config.tickets.topics = lines(&form.topics);
             config.tickets.max_open = number(&form.max_open, 1);
             config.tickets.questions = form.questions.is_some();
+            config.tickets.priority = form.priority.is_some();
+            config.tickets.image = form.image_url.clone();
+            config.tickets.panel_image = form.panel_image.clone();
+            config.tickets.greeting = form.greeting.clone();
             config.tickets.redirects = form
                 .redirect_topic
                 .iter()
@@ -393,6 +409,29 @@ fn apply_form(config: &mut GuildConfig, module: &str, form: GuildForm) {
                         topic,
                         &cell(&form.redirect_url),
                         &cell(&form.redirect_text),
+                    )
+                })
+                .collect();
+        }
+        "resources" => {
+            config.resources.enabled = enabled;
+            config.resources.channel = optional(form.channel);
+            config.resources.title = form.title;
+            config.resources.text = form.text;
+            config.resources.image = form.image_url;
+            config.resources.footer = form.footer;
+            config.resources.links = form
+                .res_label
+                .iter()
+                .enumerate()
+                .filter_map(|(index, label)| {
+                    let cell = |list: &[String]| list.get(index).cloned().unwrap_or_default();
+                    dc_core::guild::resource_link(
+                        &cell(&form.res_section),
+                        label,
+                        &cell(&form.res_description),
+                        &cell(&form.res_button),
+                        &cell(&form.res_url),
                     )
                 })
                 .collect();
