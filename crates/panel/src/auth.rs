@@ -240,3 +240,21 @@ pub async fn logout(
         .await?;
     Ok((jar.remove(removal(SESSION_COOKIE)), Redirect::to("/")))
 }
+
+/// POST /auth/logout-all: ends every session of this account (a lost
+/// phone, a shared computer), this one included.
+pub async fn logout_all(
+    State(state): State<AppState>,
+    session: Session,
+    jar: CookieJar,
+    Form(form): Form<CsrfForm>,
+) -> Result<(CookieJar, Redirect), AppError> {
+    session.check_csrf(&form.csrf)?;
+    let ended = sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(&session.user.id)
+        .execute(&state.db)
+        .await?
+        .rows_affected();
+    tracing::info!(user = %session.user.id, ended, "logged out everywhere");
+    Ok((jar.remove(removal(SESSION_COOKIE)), Redirect::to("/")))
+}

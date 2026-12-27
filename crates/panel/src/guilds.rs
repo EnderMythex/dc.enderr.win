@@ -72,6 +72,8 @@ fn module_label(module: &str) -> &str {
 pub const DANGER: &str = "danger";
 /// Extra page: export and import of the settings as a file.
 pub const BACKUP: &str = "backup";
+/// The overview of a server (its address without a section).
+pub const HOME: &str = "";
 
 /// Sections whose output can be sent to Discord as a test.
 const TESTABLE: &[&str] = &[
@@ -129,8 +131,17 @@ pub async fn home(
     Path((slug, guild_id)): Path<(String, String)>,
     flash: Query<Flash>,
 ) -> Page {
-    let first = MODULES[0].0.to_owned();
-    module(state, session, Path((slug, guild_id, first)), flash).await
+    let (State(state), Query(flash)) = (state, flash);
+    let (bot, context, config) =
+        page_data(&state, &session, &slug, &guild_id, MODULES[0].0).await?;
+    let answer = state.notices.take(session.key());
+    let (flash, error) = match &answer {
+        Some(answer) if answer.ok => (Some(answer.message.as_str()), None),
+        Some(answer) => (None, Some(answer.message.as_str())),
+        None => (flash.text(), None),
+    };
+    let page = views::guild_home(&session, &bot, &context, &config, flash, error);
+    Ok(page.into_response())
 }
 
 pub async fn module(

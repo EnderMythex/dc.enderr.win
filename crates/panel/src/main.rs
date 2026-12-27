@@ -126,6 +126,7 @@ fn app(state: AppState) -> Router {
         .route("/auth/login", get(auth::login))
         .route("/auth/callback", get(auth::callback))
         .route("/auth/logout", post(auth::logout))
+        .route("/auth/logout-all", post(auth::logout_all))
         .route("/dashboard", get(routes::dashboard))
         .route("/bots/{slug}", get(routes::bot_overview))
         .route("/bots/{slug}/servers", get(routes::bot_servers))
