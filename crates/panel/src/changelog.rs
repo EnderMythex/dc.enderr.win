@@ -11,6 +11,17 @@ pub struct Entry {
 
 pub const ENTRIES: &[Entry] = &[
     Entry {
+        id: "2026-12-27-tickets-resources",
+        date: "2026-12-27",
+        title: "Ticket priority, pictures and a resources message",
+        items: &[
+            "Tickets: members pick a priority (Low, Normal, High, Urgent) from a menu in their ticket; its color follows it and Urgent pings the staff. The transcript shows it.",
+            "The first message of a ticket is redone: ticket number, topic, greeting, who handles it, priority and opening time. Add a picture at its top and your own greeting (Tickets → Look and form).",
+            "The ticket panel is now made of separate blocks: an optional picture, the title and text, then the way to open a ticket.",
+            "New Resources section (Community): one message with every useful link, grouped in sections, each with a button on the right, plus a picture and a footer. The bot keeps it up to date.",
+        ],
+    },
+    Entry {
         id: "2026-12-24-tickets-free",
         date: "2026-12-24",
         title: "Anything goes in tickets",

@@ -119,6 +119,14 @@ pub async fn sync(app: &App, guild_id: &str) {
         .map(|channel| (channel, rolepanel::panel(&config)));
     sync_one(app, guild_id, "roles", role_panel).await;
 
+    let resources = config
+        .resources
+        .channel
+        .clone()
+        .filter(|_| config.resources.enabled)
+        .map(|channel| (channel, crate::resources::panel(&config)));
+    sync_one(app, guild_id, "resources", resources).await;
+
     crate::todo::sync(app, guild_id).await;
     crate::automod::sync(app, guild_id).await;
 

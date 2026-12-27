@@ -32,6 +32,7 @@ mod netguard;
 mod panels;
 mod reminders;
 mod requests;
+mod resources;
 mod rolepanel;
 mod rustmap;
 mod scanline;

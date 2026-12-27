@@ -1,7 +1,7 @@
 //! Ticket system: a panel to open private channels with the staff, with
 //! claim, close and a transcript sent to the log channel.
 
-use dc_core::guild::GuildConfig;
+use dc_core::guild::{DEFAULT_PRIORITY, GuildConfig, TICKET_PRIORITIES};
 use serde_json::{Value, json};
 
 use crate::{
@@ -23,27 +23,244 @@ const PARTICIPANT: u64 = VIEW_CHANNEL | SEND_MESSAGES | EMBED_LINKS | ATTACH_FIL
 /// Messages kept in a transcript (10 pages of 100).
 const TRANSCRIPT_PAGES: usize = 10;
 
-/// The panel posted in the ticket channel.
+/// The panel posted in the ticket channel, in separate blocks: the
+/// picture (when one is set), the title and text, then the way to open a
+/// ticket.
 pub fn panel(config: &GuildConfig) -> Msg {
     let tickets = &config.tickets;
+    let color = tickets.look.color_or(ui::WHITE);
     let opener = if tickets.topics.is_empty() {
-        ui::button(ui::STYLE_PRIMARY, "Open a ticket", "ticket:open")
+        ui::section_button(
+            "**Need assistance?**\n-# A private channel with the staff opens for you.",
+            ui::button(ui::STYLE_SUCCESS, "Open a ticket", "ticket:open"),
+        )
     } else {
-        ui::select(
+        ui::text(
+            "**Need assistance?**\n-# Pick a topic: a private channel with the staff opens for you.",
+        )
+    };
+    let mut blocks = vec![opener];
+    if !tickets.topics.is_empty() {
+        blocks.push(ui::row(vec![ui::select(
             "ticket:topic",
             "Choose a topic to open a ticket",
             &tickets.topics,
-        )
-    };
-    ui::panel_card(
+        )]));
+    }
+    let mut msg = ui::panel_card(
         &tickets.look,
         &tickets.title,
-        vec![
-            ui::text(tickets.text.clone()),
-            ui::separator(),
-            ui::row(vec![opener]),
-        ],
-    )
+        vec![ui::text(tickets.text.clone())],
+    );
+    msg.components.push(ui::container(color, blocks));
+    if !tickets.panel_image.is_empty() {
+        msg = msg.prepend(ui::container(
+            color,
+            vec![ui::gallery(&tickets.panel_image)],
+        ));
+    }
+    msg
+}
+
+/// The priority at this index, or Normal.
+fn priority(index: i64) -> (&'static str, &'static str, &'static str, u32) {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| TICKET_PRIORITIES.get(index))
+        .copied()
+        .unwrap_or(TICKET_PRIORITIES[DEFAULT_PRIORITY])
+}
+
+/// The first message of a ticket: number, topic, greeting, the answers of
+/// the form, who handles it, its priority, and the buttons. Drawn again
+/// when it is claimed or its priority changes.
+pub fn intro(config: &GuildConfig, ticket: &Ticket) -> Msg {
+    let tickets = &config.tickets;
+    let lang = form_lang(config, &ticket.topic);
+    let (emoji, english, french, priority_color) = priority(ticket.priority);
+    let color = if tickets.priority {
+        priority_color
+    } else {
+        tickets.look.color_or(ui::WHITE)
+    };
+    let mut blocks = Vec::new();
+    if !tickets.image.is_empty() {
+        blocks.push(ui::gallery(&tickets.image));
+    }
+    let title = if ticket.topic.is_empty() {
+        lang.pick("Nouveau ticket", "New ticket").to_owned()
+    } else {
+        ui::escape(&ticket.topic)
+    };
+    let user = format!("<@{}>", ticket.user_id);
+    let greeting = if tickets.greeting.trim().is_empty() {
+        if ticket.answers.is_empty() {
+            lang.pick(
+                "Salut {user} ! Décris ta demande ici, l'équipe te répondra dès que possible.",
+                "Hello {user}! Describe your request here; the staff will answer as soon as possible.",
+            )
+        } else {
+            lang.pick(
+                "Salut {user} ! Merci, l'équipe te répondra ici dès que possible.",
+                "Hello {user}! Thanks, the staff will answer here as soon as possible.",
+            )
+        }
+        .to_owned()
+    } else {
+        tickets.greeting.clone()
+    };
+    blocks.push(ui::text(format!(
+        "-# {}{:04}\n## {title}\n{}",
+        lang.pick("TICKET N°", "TICKET #"),
+        ticket.number,
+        greeting.replace("{user}", &user)
+    )));
+    if !ticket.answers.is_empty() {
+        blocks.push(ui::separator());
+        blocks.push(ui::text(ui::truncate(&ticket.answers, 3000)));
+    }
+    blocks.push(ui::separator());
+    let status = match &ticket.claimed_by {
+        Some(staff) => format!(
+            "✅ **{} <@{staff}>**",
+            lang.pick("Pris en charge par", "Handled by")
+        ),
+        None => format!(
+            "⏳ **{}**",
+            lang.pick(
+                "En attente d'un membre du staff",
+                "Waiting for a staff member"
+            )
+        ),
+    };
+    let mut details = Vec::new();
+    if tickets.priority {
+        details.push(format!("{emoji} {}", lang.pick(french, english)));
+    }
+    details.push(format!(
+        "🕒 {} <t:{}:R>",
+        lang.pick("ouvert", "opened"),
+        ticket.opened_at
+    ));
+    blocks.push(ui::text(format!("{status}\n-# {}", details.join(" · "))));
+    let mut buttons = vec![ui::emoji_button(
+        ui::STYLE_DANGER,
+        "🔒",
+        lang.pick("Fermer", "Close"),
+        "ticket:close",
+    )];
+    if ticket.claimed_by.is_none() {
+        buttons.push(ui::emoji_button(
+            ui::STYLE_SUCCESS,
+            "🙋",
+            lang.pick("Prendre en charge", "Claim"),
+            "ticket:claim",
+        ));
+    }
+    blocks.push(ui::row(buttons));
+    if tickets.priority {
+        blocks.push(ui::row(vec![priority_select(lang, ticket.priority)]));
+    }
+    Msg::card(color, blocks)
+}
+
+/// The menu to change the priority of a ticket.
+fn priority_select(lang: Lang, current: i64) -> Value {
+    let current = priority(current).1;
+    let options: Vec<Value> = TICKET_PRIORITIES
+        .iter()
+        .enumerate()
+        .map(|(index, (emoji, english, french, _))| {
+            json!({
+                "label": lang.pick(french, english),
+                "value": index.to_string(),
+                "emoji": { "name": emoji },
+                "default": *english == current,
+            })
+        })
+        .collect();
+    json!({
+        "type": 3,
+        "custom_id": "ticket:priority",
+        "placeholder": lang.pick("Importance du ticket", "Ticket priority"),
+        "options": options,
+        "min_values": 1,
+        "max_values": 1,
+    })
+}
+
+/// A priority picked in the menu of a ticket (by its member or the staff).
+pub async fn set_priority(ctx: &Ctx) {
+    let Some(mut ticket) = current(ctx).await else {
+        return;
+    };
+    let config = ctx.config();
+    if !config.tickets.priority {
+        return ctx.defer_update().await;
+    }
+    if ticket.user_id != ctx.user_id() && !is_staff(ctx, &config) {
+        let text = "Only the member who opened the ticket and the staff can change its priority.";
+        return ctx
+            .reply(Msg::notice(ui::RED, "Not allowed", text).ephemeral())
+            .await;
+    }
+    let Some(index) = ctx.data["values"][0]
+        .as_str()
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|index| (0..TICKET_PRIORITIES.len() as i64).contains(index))
+    else {
+        return ctx.defer_update().await;
+    };
+    let changed = index != ticket.priority;
+    ticket.priority = index;
+    if let Err(error) = db::set_ticket_priority(&ctx.app.db, &ticket.channel_id, index).await {
+        tracing::error!(%error, "saving a ticket priority failed");
+    }
+    ctx.update(intro(&config, &ticket)).await;
+    if !changed {
+        return;
+    }
+    let lang = form_lang(&config, &ticket.topic);
+    let (emoji, english, french, color) = priority(index);
+    let mut text = format!(
+        "{emoji} {} **{}** {} <@{}>",
+        lang.pick("Importance :", "Priority:"),
+        lang.pick(french, english),
+        lang.pick("par", "by"),
+        ctx.user_id()
+    );
+    let mut msg = Msg::card(color, Vec::new());
+    // Urgent: the staff is pinged.
+    if index as usize == TICKET_PRIORITIES.len() - 1 && !config.tickets.staff_roles.is_empty() {
+        let staff: Vec<String> = config
+            .tickets
+            .staff_roles
+            .iter()
+            .map(|r| format!("<@&{r}>"))
+            .collect();
+        text.push_str(&format!("\n-# {}", staff.join(" ")));
+        msg.ping_roles = config.tickets.staff_roles.clone();
+    }
+    msg.components = vec![ui::container(color, vec![ui::text(text)])];
+    if let Err(error) = ctx.app.api.send_message(&ticket.channel_id, &msg).await {
+        tracing::debug!(%error, "announcing a ticket priority failed");
+    }
+}
+
+/// Draws the first message of the ticket again (after a claim).
+async fn redraw(ctx: &Ctx, config: &GuildConfig, ticket: &Ticket) {
+    if ticket.message_id.is_empty() {
+        return;
+    }
+    let msg = intro(config, ticket);
+    if let Err(error) = ctx
+        .app
+        .api
+        .edit_message(&ticket.channel_id, &ticket.message_id, &msg)
+        .await
+    {
+        tracing::debug!(%error, "redrawing a ticket failed");
+    }
 }
 
 fn is_staff(ctx: &Ctx, config: &GuildConfig) -> bool {
@@ -491,47 +708,33 @@ async fn create(ctx: &Ctx, config: &GuildConfig, topic: &str, answers: Option<St
         topic: topic.clone(),
         claimed_by: None,
         opened_at: dc_core::now(),
+        priority: DEFAULT_PRIORITY as i64,
+        answers: answers.unwrap_or_default(),
+        message_id: String::new(),
     };
     if let Err(error) = db::insert_ticket(db, &ctx.guild_id, &ticket).await {
         tracing::error!(%error, "saving a ticket failed");
     }
 
-    let heading = if topic.is_empty() {
-        format!("### Ticket #{number:04}")
-    } else {
-        format!("### Ticket #{number:04} · {}", ui::escape(&topic))
-    };
     let staff: Vec<String> = tickets
         .staff_roles
         .iter()
         .map(|role| format!("<@&{role}>"))
         .collect();
-    let welcome = if answers.is_some() {
-        format!("Hello <@{user_id}>, the staff will answer here as soon as possible.")
-    } else {
-        format!(
-            "Hello <@{user_id}>, describe your request here. The staff will answer as soon as possible."
-        )
-    };
-    let mut blocks = vec![ui::text(heading), ui::text(welcome)];
-    if let Some(answers) = answers.filter(|a| !a.is_empty()) {
-        blocks.push(ui::separator());
-        blocks.push(ui::text(ui::truncate(&answers, 3000)));
-    }
-    blocks.push(ui::separator());
-    blocks.push(ui::row(vec![
-        ui::button(ui::STYLE_SECONDARY, "Claim", "ticket:claim"),
-        ui::button(ui::STYLE_DANGER, "Close", "ticket:close"),
-    ]));
-    let mut intro = Msg::card(ui::WHITE, blocks).ping(user_id);
+    let mut first = intro(config, &ticket).ping(user_id);
+    let mut mentions = format!("<@{user_id}>");
     if !staff.is_empty() {
-        intro
-            .components
-            .push(ui::text(format!("-# {}", staff.join(" "))));
-        intro.ping_roles = tickets.staff_roles.clone();
+        mentions.push(' ');
+        mentions.push_str(&staff.join(" "));
+        first.ping_roles = tickets.staff_roles.clone();
     }
-    if let Err(error) = ctx.app.api.send_message(&channel_id, &intro).await {
-        tracing::warn!(%error, "posting in a new ticket failed");
+    // The mentions above the card, so they notify (like a message's text).
+    let first = first.prepend(ui::text(mentions));
+    match ctx.app.api.send_message(&channel_id, &first).await {
+        Ok(sent) => {
+            let _ = db::set_ticket_message(db, &channel_id, str_of(&sent, "id")).await;
+        }
+        Err(error) => tracing::warn!(%error, "posting in a new ticket failed"),
     }
 
     let text = format!("Your ticket is ready: <#{channel_id}>");
@@ -562,6 +765,11 @@ pub async fn claim(ctx: &Ctx) {
     }
     match db::claim_ticket(&ctx.app.db, &ticket.channel_id, ctx.user_id()).await {
         Ok(true) => {
+            let claimed = Ticket {
+                claimed_by: Some(ctx.user_id().to_owned()),
+                ..ticket.clone()
+            };
+            redraw(ctx, &ctx.config(), &claimed).await;
             let text = format!("<@{}> is taking care of this ticket.", ctx.user_id());
             ctx.reply(Msg::success("Ticket claimed", &text)).await;
         }
@@ -631,6 +839,10 @@ pub async fn close(ctx: &Ctx) {
         }
         if let Some(staff) = &ticket.claimed_by {
             lines.push(format!("**Handled by:** <@{staff}>"));
+        }
+        if config.tickets.priority {
+            let (emoji, english, _, _) = priority(ticket.priority);
+            lines.push(format!("**Priority:** {emoji} {english}"));
         }
         let file_name = format!("ticket-{:04}.txt", ticket.number);
         let msg = Msg::card(
